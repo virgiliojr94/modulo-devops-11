@@ -3,15 +3,30 @@ set -euo pipefail
 
 # Instalador unificado, idempotente e não destrutivo do ambiente Girus
 # Módulo 11 — DevOps e Cloud Computing (ITEAM)
+# Referência de compatibilidade: Girus CLI v0.6.1 (sem atualização automática)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GIRUS_REF_VERSION="v0.6.1"
 GIRUS_INSTALL_URL="${GIRUS_INSTALL_URL:-https://girus.linuxtips.io}"
 GIRUS_CLUSTER_NAME="${GIRUS_CLUSTER_NAME:-girus}"
 GIRUS_CONTEXT="kind-${GIRUS_CLUSTER_NAME}"
 GIRUS_NAMESPACE="girus"
-GIRUS_UI_URL="${GIRUS_UI_URL:-http://localhost:8000}"
+GIRUS_BIND_ADDR="127.0.0.1"
+GIRUS_API_URL="${GIRUS_API_URL:-http://${GIRUS_BIND_ADDR}:8080}"
+GIRUS_UI_URL="${GIRUS_UI_URL:-http://${GIRUS_BIND_ADDR}:8000}"
+GIRUS_HEALTH_RETRIES="${GIRUS_HEALTH_RETRIES:-15}"
+GIRUS_HEALTH_INTERVAL="${GIRUS_HEALTH_INTERVAL:-1}"
+
+STATE_DIR="${HOME}/.girus"
+BACKEND_PID_FILE="${STATE_DIR}/setup-pf-backend.pid"
+FRONTEND_PID_FILE="${STATE_DIR}/setup-pf-frontend.pid"
+BACKEND_LOG_FILE="${STATE_DIR}/setup-pf-backend.log"
+FRONTEND_LOG_FILE="${STATE_DIR}/setup-pf-frontend.log"
+
 AUTO_APPROVE=false
 TMP_INSTALLER=""
+ORIG_CONTEXT=""
+CLUSTER_CREATED=false
 
 LAB_FILES=(
   "girus/labs/iteam-git/lab.yaml"
@@ -40,24 +55,42 @@ LAB_IDS=(
   "iteam-observabilidade"
 )
 
-cleanup() {
-  if [ -n "$TMP_INSTALLER" ] && [ -f "$TMP_INSTALLER" ]; then
-    rm -f "$TMP_INSTALLER"
-  fi
-}
-trap cleanup EXIT
-
 info() { printf '[INFO] %s\n' "$*"; }
 ok()   { printf '[OK]   %s\n' "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
 err()  { printf '[ERRO] %s\n' "$*" >&2; }
 
+restore_original_context() {
+  if [ -n "$ORIG_CONTEXT" ] && [ "$ORIG_CONTEXT" != "$GIRUS_CONTEXT" ] && command -v kubectl >/dev/null 2>&1; then
+    local now_ctx=""
+    now_ctx="$(kubectl config current-context 2>/dev/null || true)"
+    if [ "$now_ctx" != "$ORIG_CONTEXT" ]; then
+      if kubectl config use-context "$ORIG_CONTEXT" >/dev/null 2>&1; then
+        ok "Contexto original do kubectl restaurado: '${ORIG_CONTEXT}'."
+      else
+        warn "Não foi possível restaurar automaticamente o contexto '${ORIG_CONTEXT}'. Execute: kubectl config use-context ${ORIG_CONTEXT}"
+      fi
+    fi
+  fi
+}
+
+cleanup() {
+  if [ -n "$TMP_INSTALLER" ] && [ -f "$TMP_INSTALLER" ]; then
+    rm -f "$TMP_INSTALLER"
+  fi
+  if [ "$CLUSTER_CREATED" = true ]; then
+    restore_original_context
+  fi
+}
+trap cleanup EXIT
+
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 Uso: ./setup.sh [opções]
 
 Prepara o ambiente local do Girus para o Módulo 11 (DevOps e Cloud Computing)
 de forma idempotente e não destrutiva, sem alterar clusters externos.
+Referência de compatibilidade: Girus CLI ${GIRUS_REF_VERSION}.
 
 Opções:
   -y, --yes    Autoriza baixar e executar o instalador oficial do Girus sem prompt interativo
@@ -123,7 +156,6 @@ check_os_and_arch() {
       ;;
   esac
 
-  # Verificações informativas de disco (>= 15 GB recomendados)
   if command -v df >/dev/null 2>&1; then
     local avail_kb avail_gb
     avail_kb="$(df -Pk "$SCRIPT_DIR" 2>/dev/null | awk 'NR==2 {print $4}')"
@@ -170,9 +202,10 @@ ensure_girus_installed() {
   if command -v girus >/dev/null 2>&1; then
     local ver
     ver="$(girus version 2>/dev/null | head -n 1 || echo 'versão detectada')"
-    ok "Instalação existente do Girus encontrada (${ver}). Nenhuma reinstalação será feita."
+    ok "Instalação existente do Girus encontrada (${ver})."
+    info "Referência de compatibilidade do módulo: Girus CLI ${GIRUS_REF_VERSION} (instalações existentes não são atualizadas automaticamente)."
   else
-    info "Girus CLI não encontrado neste ambiente."
+    info "Girus CLI não encontrado neste ambiente (referência de compatibilidade: ${GIRUS_REF_VERSION})."
     info "Instalador oficial: ${GIRUS_INSTALL_URL}"
 
     if [ "$AUTO_APPROVE" = true ]; then
@@ -211,7 +244,7 @@ ensure_girus_installed() {
       err "Verifique seu PATH (ex.: /usr/local/bin) e execute './setup.sh' novamente."
       exit 1
     fi
-    ok "Girus CLI instalado com sucesso."
+    ok "Girus CLI instalado com sucesso (referência de compatibilidade: ${GIRUS_REF_VERSION})."
   fi
 
   require_cmd kind "O comando 'kind' não foi encontrado no PATH. Instale o Kind ou conclua a instalação oficial do Girus."
@@ -226,21 +259,22 @@ ensure_girus_cluster() {
     exit 1
   fi
 
-  local prev_ctx=""
-  prev_ctx="$(kubectl config current-context 2>/dev/null || true)"
-  if [ -n "$prev_ctx" ] && [ "$prev_ctx" != "$GIRUS_CONTEXT" ]; then
-    info "Contexto atual do kubectl ('${prev_ctx}') será preservado e não será modificado."
+  ORIG_CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
+  if [ -n "$ORIG_CONTEXT" ] && [ "$ORIG_CONTEXT" != "$GIRUS_CONTEXT" ]; then
+    info "Contexto atual do kubectl ('${ORIG_CONTEXT}') será preservado."
   fi
 
   if printf '%s\n' "$clusters" | grep -qx "$GIRUS_CLUSTER_NAME"; then
     ok "Cluster Kind local '${GIRUS_CLUSTER_NAME}' já existe. Reutilizando sem recriar ou apagar dados."
   else
-    info "Cluster local '${GIRUS_CLUSTER_NAME}' não encontrado. Criando cluster dedicado do Girus..."
-    if ! girus create cluster --skip-browser; then
-      err "Falha ao criar o cluster Girus com 'girus create cluster --skip-browser'."
+    info "Cluster local '${GIRUS_CLUSTER_NAME}' não encontrado. Criando cluster dedicado do Girus (--skip-port-forward)..."
+    CLUSTER_CREATED=true
+    if ! girus create cluster --skip-browser --skip-port-forward; then
+      err "Falha ao criar o cluster Girus com 'girus create cluster --skip-browser --skip-port-forward'."
       exit 1
     fi
-    ok "Cluster Girus '${GIRUS_CLUSTER_NAME}' criado."
+    restore_original_context
+    ok "Cluster Girus '${GIRUS_CLUSTER_NAME}' criado (port-forward será configurado em ${GIRUS_BIND_ADDR})."
   fi
 
   # Validação estrita de isolamento: todas as operações usam exclusivamente --context kind-girus
@@ -306,8 +340,93 @@ import_module_labs() {
   ok "ConfigMaps aplicados e backend reiniciado com sucesso."
 }
 
-verify_labs_available() {
-  info "Verificando disponibilidade dos laboratórios no cluster e no backend..."
+is_managed_port_forward_pid() {
+  local pid="$1"
+  local expected_svc="$2"
+  case "$pid" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  if ! kill -0 "$pid" 2>/dev/null; then
+    return 1
+  fi
+  local cmdline=""
+  if [ -r "/proc/${pid}/cmdline" ]; then
+    cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+  elif command -v ps >/dev/null 2>&1; then
+    cmdline="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+  fi
+  printf '%s\n' "$cmdline" | grep -q "port-forward" && printf '%s\n' "$cmdline" | grep -q "$expected_svc"
+}
+
+stop_managed_port_forward() {
+  local pid_file="$1"
+  local expected_svc="$2"
+  if [ ! -f "$pid_file" ]; then
+    return 0
+  fi
+  local pid=""
+  pid="$(tr -d ' \r\n' < "$pid_file" 2>/dev/null || true)"
+  if is_managed_port_forward_pid "$pid" "$expected_svc"; then
+    kill "$pid" 2>/dev/null || true
+    info "Encaminhamento gerenciado anterior de ${expected_svc} (PID ${pid}) encerrado para renovação."
+  fi
+  rm -f "$pid_file"
+}
+
+start_local_port_forward() {
+  local svc="$1"
+  local port_map="$2"
+  local pid_file="$3"
+  local log_file="$4"
+  mkdir -p "$STATE_DIR"
+  nohup kubectl --context "$GIRUS_CONTEXT" port-forward -n "$GIRUS_NAMESPACE" \
+    --address "$GIRUS_BIND_ADDR" "svc/${svc}" "$port_map" \
+    >"$log_file" 2>&1 </dev/null &
+  local pf_pid=$!
+  printf '%s\n' "$pf_pid" > "$pid_file"
+  info "Encaminhamento local iniciado em ${GIRUS_BIND_ADDR} para svc/${svc} (${port_map}, PID ${pf_pid})."
+}
+
+ensure_local_access() {
+  info "Configurando/restaurando acesso local restrito a ${GIRUS_BIND_ADDR} (sem encerrar processos de terceiros)..."
+
+  # Após o restart do backend, renova apenas o port-forward gerenciado pelo próprio setup.sh
+  stop_managed_port_forward "$BACKEND_PID_FILE" "girus-backend"
+  if curl -fsS --max-time 2 "${GIRUS_API_URL}/api/v1/health" >/dev/null 2>&1; then
+    ok "API local já acessível em ${GIRUS_API_URL}."
+  else
+    start_local_port_forward "girus-backend" "8080:8080" "$BACKEND_PID_FILE" "$BACKEND_LOG_FILE"
+  fi
+
+  if curl -fsS --max-time 2 "$GIRUS_UI_URL" >/dev/null 2>&1; then
+    ok "Interface web local já acessível em ${GIRUS_UI_URL}."
+  else
+    stop_managed_port_forward "$FRONTEND_PID_FILE" "girus-frontend"
+    start_local_port_forward "girus-frontend" "8000:80" "$FRONTEND_PID_FILE" "$FRONTEND_LOG_FILE"
+  fi
+}
+
+wait_for_http() {
+  local url="$1"
+  local label="$2"
+  local attempt=1
+  while [ "$attempt" -le "$GIRUS_HEALTH_RETRIES" ]; do
+    if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+      ok "${label} acessível em ${url}."
+      return 0
+    fi
+    if [ "$attempt" -lt "$GIRUS_HEALTH_RETRIES" ] && [ "$GIRUS_HEALTH_INTERVAL" != "0" ]; then
+      sleep "$GIRUS_HEALTH_INTERVAL"
+    fi
+    attempt=$((attempt + 1))
+  done
+  err "${label} não respondeu em ${url} após ${GIRUS_HEALTH_RETRIES} tentativa(s)."
+  return 1
+}
+
+verify_labs_and_endpoints() {
+  info "Verificando disponibilidade dos laboratórios, API e interface web..."
+
   local cm_list=""
   if ! cm_list="$(kubectl --context "$GIRUS_CONTEXT" get configmap -n "$GIRUS_NAMESPACE" -l app=girus-lab-template -o jsonpath='{.items[*].metadata.name}')"; then
     err "Falha ao listar ConfigMaps de templates no namespace '${GIRUS_NAMESPACE}'."
@@ -328,9 +447,14 @@ verify_labs_available() {
   fi
   ok "Todos os ${#LAB_CONFIGMAPS[@]} ConfigMaps do módulo estão presentes no namespace '${GIRUS_NAMESPACE}'."
 
+  if ! wait_for_http "${GIRUS_API_URL}/api/v1/health" "API do Girus"; then
+    err "Consulte o log do encaminhamento do backend em: ${BACKEND_LOG_FILE}"
+    exit 1
+  fi
+
   local templates_json=""
-  if ! templates_json="$(kubectl --context "$GIRUS_CONTEXT" exec -n "$GIRUS_NAMESPACE" deploy/girus-backend -- wget -q -O- http://localhost:8080/api/v1/templates)"; then
-    err "Falha ao consultar a API interna do girus-backend (/api/v1/templates)."
+  if ! templates_json="$(curl -fsS --max-time 5 "${GIRUS_API_URL}/api/v1/templates")"; then
+    err "Falha ao consultar os laboratórios carregados em ${GIRUS_API_URL}/api/v1/templates."
     exit 1
   fi
 
@@ -343,29 +467,28 @@ verify_labs_available() {
   done
 
   if [ "${#missing_ids[@]}" -gt 0 ]; then
-    err "Os seguintes laboratórios não foram carregados pelo girus-backend: ${missing_ids[*]}"
+    err "Os seguintes laboratórios não foram carregados pela API do Girus: ${missing_ids[*]}"
     err "Verifique os logs com: kubectl --context ${GIRUS_CONTEXT} logs -n ${GIRUS_NAMESPACE} deploy/girus-backend"
     exit 1
   fi
+  ok "Todos os ${#LAB_IDS[@]} laboratórios confirmados na API (${GIRUS_API_URL}/api/v1/templates): ${LAB_IDS[*]}."
 
-  ok "Todos os ${#LAB_IDS[@]} laboratórios confirmados na API do Girus: ${LAB_IDS[*]}."
+  if ! wait_for_http "$GIRUS_UI_URL" "Interface web do Girus"; then
+    err "Consulte o log do encaminhamento do frontend em: ${FRONTEND_LOG_FILE}"
+    exit 1
+  fi
 }
 
 print_final_summary() {
   printf '\n============================================================\n'
-  ok "Ambiente Girus do Módulo 11 preparado com sucesso!"
+  ok "Ambiente Girus do Módulo 11 preparado e verificado com sucesso!"
   printf '============================================================\n'
-
-  if curl -fsS --max-time 2 "$GIRUS_UI_URL" >/dev/null 2>&1; then
-    ok "Interface web acessível em: ${GIRUS_UI_URL}"
-  else
-    warn "A interface web (${GIRUS_UI_URL}) ainda não respondeu automaticamente após o reinício do backend."
-    info "Para expor/restaurar o acesso local, execute em terminais separados:"
-    printf '  kubectl --context %s port-forward -n %s svc/girus-backend 8080:8080\n' "$GIRUS_CONTEXT" "$GIRUS_NAMESPACE"
-    printf '  kubectl --context %s port-forward -n %s svc/girus-frontend 8000:80\n' "$GIRUS_CONTEXT" "$GIRUS_NAMESPACE"
-  fi
+  ok "Interface web (local): ${GIRUS_UI_URL}"
+  ok "API backend (local):   ${GIRUS_API_URL}/api/v1/health"
 
   cat <<EOF
+
+Referência de compatibilidade: Girus CLI ${GIRUS_REF_VERSION}
 
 Laboratórios do módulo prontos no catálogo:
   - Aula 01: iteam-git
@@ -389,7 +512,8 @@ main() {
   ensure_girus_installed
   ensure_girus_cluster
   import_module_labs
-  verify_labs_available
+  ensure_local_access
+  verify_labs_and_endpoints
   print_final_summary
 }
 
