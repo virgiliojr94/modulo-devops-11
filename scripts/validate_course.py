@@ -1,4 +1,5 @@
 from decimal import Decimal
+import os
 from pathlib import Path
 import re
 import sys
@@ -113,6 +114,9 @@ require((root / 'starter/package-lock.json').is_file(), 'Lockfile ausente em sta
 
 smoke = (root / 'modelos/SMOKE-TEST.md').read_text(encoding='utf-8')
 require('BLOCKED' in smoke, 'modelos/SMOKE-TEST.md deve preservar status BLOCKED até homologação real')
+
+setup_sh = root / 'setup.sh'
+require(setup_sh.is_file() and os.access(setup_sh, os.X_OK), 'setup.sh deve existir na raiz e ser executável')
 
 if errors:
     print('\n'.join(errors))
