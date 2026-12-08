@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 — 2026-12-08
+- Adicionado instalador unificado `setup.sh` na raiz do repositório (idempotente e não destrutivo): verifica SO, arquitetura (com aviso para ARM64), pré-requisitos (`git`, `curl`, `docker` ativo, `kind`, `kubectl`), detecta instalação existente do Girus, solicita autorização explícita antes de executar o instalador oficial, cria ou reutiliza `kind-girus` operando estritamente em `--context kind-girus` sem tocar em clusters externos, importa os 6 ConfigMaps do módulo, reinicia `girus-backend` e verifica a disponibilidade dos laboratórios.
+- Adicionada seção **Quick Start (alunos)** em `README.md` e referências ao `setup.sh` em `GIRUS.md`, `girus/README.md` e `scripts/README.md`.
+- Adicionada suíte automatizada `scripts/test_setup.py` cobrindo instalação nova, recusa de autorização, instalação existente, reexecução idempotente, proteção de clusters externos, aviso ARM64 e falha de dependências.
+- Preservados integralmente os conteúdos curriculares (8 aulas / 32h), rubrica (10,0 pontos), `starter/` e os seis laboratórios da `v1.1.0`; homologação funcional em runtime mantida como **`BLOCKED`** até execução real.
+
 ## 1.1.0 — 2026-12-08
 - Remediação completa da integração Girus conforme estratégia `REUSE → PATCH → EXTEND → CREATE` (`GIRUS_AUDIT.md`, Issue #1).
 - Documentação corrigida (`GIRUS.md`, `girus/README.md`, `FONTES.md`, `PROFESSOR.md`): removido link quebrado `linuxtips/girus` (404), substituídos comandos incompatíveis (`girus repo add .../index.yaml` e `girus lab install`) por `girus create cluster` / `girus list labs` / `girus create lab -f`, padronizados IDs oficiais com hífen e documentado reinício obrigatório do `girus-backend` ao aplicar `ConfigMap`s manualmente.
