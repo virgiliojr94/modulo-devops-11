@@ -27,6 +27,8 @@ AUTO_APPROVE=false
 TMP_INSTALLER=""
 ORIG_CONTEXT=""
 CLUSTER_CREATED=false
+SETUP_SUCCEEDED=false
+STARTED_PF_PIDS=()
 
 LAB_FILES=(
   "girus/labs/iteam-git/lab.yaml"
@@ -81,6 +83,19 @@ cleanup() {
   if [ "$CLUSTER_CREATED" = true ]; then
     restore_original_context
   fi
+  if [ "$SETUP_SUCCEEDED" != true ] && [ "${#STARTED_PF_PIDS[@]}" -gt 0 ]; then
+    local entry pf_pid pf_file
+    for entry in "${STARTED_PF_PIDS[@]}"; do
+      pf_pid="${entry%%:*}"
+      pf_file="${entry#*:}"
+      if [ -n "$pf_pid" ] && kill -0 "$pf_pid" 2>/dev/null; then
+        kill "$pf_pid" 2>/dev/null || true
+      fi
+      if [ -n "$pf_file" ]; then
+        rm -f "$pf_file"
+      fi
+    done
+  fi
 }
 trap cleanup EXIT
 
@@ -93,8 +108,9 @@ de forma idempotente e não destrutiva, sem alterar clusters externos.
 Referência de compatibilidade: Girus CLI ${GIRUS_REF_VERSION}.
 
 Opções:
-  -y, --yes    Autoriza baixar e executar o instalador oficial do Girus sem prompt interativo
-               (apenas quando o Girus ainda não estiver instalado).
+  -y, --yes    Autoriza baixar e executar o instalador oficial do Girus sem prompt do setup.sh
+               (apenas quando o Girus ainda não estiver instalado; o instalador oficial upstream
+               requer terminal interativo e sudo na primeira instalação).
   -h, --help   Exibe esta ajuda e encerra.
 EOF
 }
@@ -158,7 +174,7 @@ check_os_and_arch() {
 
   if command -v df >/dev/null 2>&1; then
     local avail_kb avail_gb
-    avail_kb="$(df -Pk "$SCRIPT_DIR" 2>/dev/null | awk 'NR==2 {print $4}')"
+    avail_kb="$(df -Pk "$SCRIPT_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
     if [ -n "${avail_kb:-}" ] && [ "$avail_kb" -gt 0 ] 2>/dev/null; then
       avail_gb=$((avail_kb / 1024 / 1024))
       if [ "$avail_gb" -lt 15 ]; then
@@ -210,10 +226,13 @@ ensure_girus_installed() {
 
     if [ "$AUTO_APPROVE" = true ]; then
       info "Instalação do Girus CLI autorizada via flag --yes."
+      if [ ! -t 0 ]; then
+        warn "Terminal não interativo detectado: o instalador oficial upstream (${GIRUS_INSTALL_URL}) requer terminal interativo (seleção de idioma) e sudo na primeira instalação."
+      fi
     else
       if [ ! -t 0 ]; then
         err "Autorização necessária para baixar e executar ${GIRUS_INSTALL_URL}."
-        err "Execute em terminal interativo ou informe '--yes' para autorizar explicitamente."
+        err "Execute em terminal interativo (ou informe '--yes' se estiver usando um instalador não interativo)."
         exit 1
       fi
       printf 'Deseja baixar e executar o instalador oficial do Girus (%s)? [s/N]: ' "$GIRUS_INSTALL_URL"
@@ -237,7 +256,11 @@ ensure_girus_installed() {
     fi
 
     info "Executando instalador oficial do Girus..."
-    bash "$TMP_INSTALLER"
+    if ! bash "$TMP_INSTALLER"; then
+      err "Falha ao executar o instalador oficial do Girus (${GIRUS_INSTALL_URL})."
+      err "Na primeira instalação, execute './setup.sh' em um terminal interativo com permissão para sudo."
+      exit 1
+    fi
 
     if ! command -v girus >/dev/null 2>&1; then
       err "O instalador foi concluído, mas o comando 'girus' não está disponível no PATH."
@@ -353,9 +376,14 @@ is_managed_port_forward_pid() {
   if [ -r "/proc/${pid}/cmdline" ]; then
     cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
   elif command -v ps >/dev/null 2>&1; then
-    cmdline="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    cmdline="$(ps -ww -p "$pid" -o args= 2>/dev/null || ps -p "$pid" -o args= 2>/dev/null || true)"
   fi
-  printf '%s\n' "$cmdline" | grep -q "port-forward" && printf '%s\n' "$cmdline" | grep -q "$expected_svc"
+  printf '%s\n' "$cmdline" | grep -Eq '(^|[ /])kubectl([[:space:]]|$)' \
+    && printf '%s\n' "$cmdline" | grep -Fq -- "--context ${GIRUS_CONTEXT}" \
+    && printf '%s\n' "$cmdline" | grep -Fq "port-forward" \
+    && printf '%s\n' "$cmdline" | grep -Fq -- "-n ${GIRUS_NAMESPACE}" \
+    && printf '%s\n' "$cmdline" | grep -Fq -- "--address ${GIRUS_BIND_ADDR}" \
+    && printf '%s\n' "$cmdline" | grep -Fq "svc/${expected_svc}"
 }
 
 stop_managed_port_forward() {
@@ -368,9 +396,78 @@ stop_managed_port_forward() {
   pid="$(tr -d ' \r\n' < "$pid_file" 2>/dev/null || true)"
   if is_managed_port_forward_pid "$pid" "$expected_svc"; then
     kill "$pid" 2>/dev/null || true
+    local waited=0
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 30 ]; do
+      sleep 0.1
+      waited=$((waited + 1))
+    done
     info "Encaminhamento gerenciado anterior de ${expected_svc} (PID ${pid}) encerrado para renovação."
   fi
   rm -f "$pid_file"
+}
+
+check_wildcard_exposure() {
+  local port="$1"
+  local exposed=false
+
+  if command -v ss >/dev/null 2>&1; then
+    if ss -tln 2>/dev/null | awk '$1 == "LISTEN" {print $4}' | grep -Eq "^(0\.0\.0\.0|\*|\[::\]|::):${port}$"; then
+      exposed=true
+    fi
+  elif command -v lsof >/dev/null 2>&1; then
+    if lsof -nP -iTCP:"${port}" -sTCP:LISTEN 2>/dev/null | grep -Eq "(\*|0\.0\.0\.0|\[::\]):${port}"; then
+      exposed=true
+    fi
+  elif [ -r /proc/net/tcp ]; then
+    local hex_port=""
+    hex_port="$(printf '%04X' "$port")"
+    if awk -v p="$hex_port" 'NR>1 && $4 == "0A" && $2 == ("00000000:" p) { found=1 } END { exit !found }' /proc/net/tcp 2>/dev/null; then
+      exposed=true
+    fi
+  fi
+
+  if [ "$exposed" = true ]; then
+    err "Detectado processo escutando em 0.0.0.0:${port} (ou [::]:${port}), expondo a porta além de ${GIRUS_BIND_ADDR}."
+    err "O setup.sh não encerra processos de terceiros nem aceita exposição em 0.0.0.0."
+    err "Encerre o encaminhamento/processo externo na porta ${port} e execute './setup.sh' novamente."
+    exit 1
+  fi
+}
+
+json_has_lab_id() {
+  local payload="$1"
+  local lab_id="$2"
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$payload" | python3 -c '
+import json, sys
+target = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+templates = data.get("templates") if isinstance(data, dict) else None
+if not isinstance(templates, list):
+    sys.exit(1)
+sys.exit(0 if any(isinstance(t, dict) and t.get("name") == target for t in templates) else 1)
+' "$lab_id"
+  else
+    printf '%s\n' "$payload" | grep -Eq "\"name\"[[:space:]]*:[[:space:]]*\"${lab_id}\""
+  fi
+}
+
+is_girus_api_ready() {
+  local body=""
+  curl -fsS --max-time 2 "${GIRUS_API_URL}/api/v1/health" >/dev/null 2>&1 || return 1
+  body="$(curl -fsS --max-time 2 "${GIRUS_API_URL}/api/v1/templates" 2>/dev/null)" || return 1
+  printf '%s' "$body" | grep -Fq '"templates"'
+}
+
+is_girus_frontend_ready() {
+  local body=""
+  curl -fsS --max-time 2 "${GIRUS_UI_URL}/" >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 2 "${GIRUS_UI_URL}/api/v1/health" >/dev/null 2>&1 || return 1
+  body="$(curl -fsS --max-time 2 "${GIRUS_UI_URL}/api/v1/templates" 2>/dev/null)" || return 1
+  printf '%s' "$body" | grep -Fq '"templates"'
 }
 
 start_local_port_forward() {
@@ -384,6 +481,18 @@ start_local_port_forward() {
     >"$log_file" 2>&1 </dev/null &
   local pf_pid=$!
   printf '%s\n' "$pf_pid" > "$pid_file"
+  STARTED_PF_PIDS+=("${pf_pid}:${pid_file}")
+  sleep 0.1
+  if ! kill -0 "$pf_pid" 2>/dev/null; then
+    local pf_rc=0
+    wait "$pf_pid" || pf_rc=$?
+    if [ "$pf_rc" -ne 0 ]; then
+      rm -f "$pid_file"
+      err "Falha ao iniciar encaminhamento local para svc/${svc} (${port_map}) em ${GIRUS_BIND_ADDR} (código ${pf_rc})."
+      err "Verifique se a porta está ocupada e consulte o log em: ${log_file}"
+      return 1
+    fi
+  fi
   info "Encaminhamento local iniciado em ${GIRUS_BIND_ADDR} para svc/${svc} (${port_map}, PID ${pf_pid})."
 }
 
@@ -392,27 +501,30 @@ ensure_local_access() {
 
   # Após o restart do backend, renova apenas o port-forward gerenciado pelo próprio setup.sh
   stop_managed_port_forward "$BACKEND_PID_FILE" "girus-backend"
-  if curl -fsS --max-time 2 "${GIRUS_API_URL}/api/v1/health" >/dev/null 2>&1; then
-    ok "API local já acessível em ${GIRUS_API_URL}."
+  check_wildcard_exposure 8080
+  if is_girus_api_ready; then
+    ok "API local do Girus já acessível em ${GIRUS_API_URL}."
   else
-    start_local_port_forward "girus-backend" "8080:8080" "$BACKEND_PID_FILE" "$BACKEND_LOG_FILE"
+    start_local_port_forward "girus-backend" "8080:8080" "$BACKEND_PID_FILE" "$BACKEND_LOG_FILE" || exit 1
   fi
 
-  if curl -fsS --max-time 2 "$GIRUS_UI_URL" >/dev/null 2>&1; then
-    ok "Interface web local já acessível em ${GIRUS_UI_URL}."
+  check_wildcard_exposure 8000
+  if is_girus_frontend_ready; then
+    ok "Interface web local do Girus já acessível em ${GIRUS_UI_URL}."
   else
     stop_managed_port_forward "$FRONTEND_PID_FILE" "girus-frontend"
-    start_local_port_forward "girus-frontend" "8000:80" "$FRONTEND_PID_FILE" "$FRONTEND_LOG_FILE"
+    start_local_port_forward "girus-frontend" "8000:80" "$FRONTEND_PID_FILE" "$FRONTEND_LOG_FILE" || exit 1
   fi
 }
 
-wait_for_http() {
-  local url="$1"
-  local label="$2"
+wait_for_check() {
+  local check_fn="$1"
+  local url="$2"
+  local label="$3"
   local attempt=1
   while [ "$attempt" -le "$GIRUS_HEALTH_RETRIES" ]; do
-    if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
-      ok "${label} acessível em ${url}."
+    if "$check_fn"; then
+      ok "${label} acessível e validada em ${url}."
       return 0
     fi
     if [ "$attempt" -lt "$GIRUS_HEALTH_RETRIES" ] && [ "$GIRUS_HEALTH_INTERVAL" != "0" ]; then
@@ -420,7 +532,7 @@ wait_for_http() {
     fi
     attempt=$((attempt + 1))
   done
-  err "${label} não respondeu em ${url} após ${GIRUS_HEALTH_RETRIES} tentativa(s)."
+  err "${label} não respondeu como instância válida do Girus em ${url} após ${GIRUS_HEALTH_RETRIES} tentativa(s)."
   return 1
 }
 
@@ -447,7 +559,7 @@ verify_labs_and_endpoints() {
   fi
   ok "Todos os ${#LAB_CONFIGMAPS[@]} ConfigMaps do módulo estão presentes no namespace '${GIRUS_NAMESPACE}'."
 
-  if ! wait_for_http "${GIRUS_API_URL}/api/v1/health" "API do Girus"; then
+  if ! wait_for_check is_girus_api_ready "${GIRUS_API_URL}/api/v1/health" "API do Girus"; then
     err "Consulte o log do encaminhamento do backend em: ${BACKEND_LOG_FILE}"
     exit 1
   fi
@@ -461,7 +573,7 @@ verify_labs_and_endpoints() {
   local missing_ids=()
   local lab_id
   for lab_id in "${LAB_IDS[@]}"; do
-    if ! printf '%s\n' "$templates_json" | grep -q "\"${lab_id}\""; then
+    if ! json_has_lab_id "$templates_json" "$lab_id"; then
       missing_ids+=("$lab_id")
     fi
   done
@@ -473,10 +585,30 @@ verify_labs_and_endpoints() {
   fi
   ok "Todos os ${#LAB_IDS[@]} laboratórios confirmados na API (${GIRUS_API_URL}/api/v1/templates): ${LAB_IDS[*]}."
 
-  if ! wait_for_http "$GIRUS_UI_URL" "Interface web do Girus"; then
+  if ! wait_for_check is_girus_frontend_ready "$GIRUS_UI_URL" "Interface web do Girus"; then
     err "Consulte o log do encaminhamento do frontend em: ${FRONTEND_LOG_FILE}"
     exit 1
   fi
+
+  local ui_templates_json=""
+  if ! ui_templates_json="$(curl -fsS --max-time 5 "${GIRUS_UI_URL}/api/v1/templates")"; then
+    err "Interface web em ${GIRUS_UI_URL} não encaminhou /api/v1/templates ao backend do Girus."
+    exit 1
+  fi
+
+  local missing_ui_ids=()
+  for lab_id in "${LAB_IDS[@]}"; do
+    if ! json_has_lab_id "$ui_templates_json" "$lab_id"; then
+      missing_ui_ids+=("$lab_id")
+    fi
+  done
+
+  if [ "${#missing_ui_ids[@]}" -gt 0 ]; then
+    err "Os seguintes laboratórios não foram expostos pela interface web (${GIRUS_UI_URL}/api/v1/templates): ${missing_ui_ids[*]}"
+    exit 1
+  fi
+  ok "Interface web (${GIRUS_UI_URL}) confirmada encaminhando /api/v1/templates com os ${#LAB_IDS[@]} laboratórios."
+  SETUP_SUCCEEDED=true
 }
 
 print_final_summary() {

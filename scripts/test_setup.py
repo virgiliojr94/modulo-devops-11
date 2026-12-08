@@ -2,11 +2,12 @@
 """Testes automatizados isolados para o instalador unificado setup.sh.
 
 Valida os cenários de instalação nova, autorização/recusa interativa,
-preservação do contexto Kubernetes após efeito colateral de girus create cluster,
-encaminhamento local em 127.0.0.1 sem encerrar processos de terceiros,
-verificação obrigatória de API e interface web, referência v0.6.1 sem
-atualização automática, instalação existente, reexecução idempotente,
-isolamento de clusters externos, aviso ARM64 e falhas de dependências.
+preservação do contexto Kubernetes (inclusive em falha de create cluster),
+encaminhamento local em 127.0.0.1 sem encerrar processos de terceiros ou de
+outros clusters, detecção de exposição preexistente em 0.0.0.0, proteção contra
+falsos positivos HTTP de serviços não relacionados em 8000/8080, limpeza de
+port-forwards órfãos em falha parcial, referência v0.6.1 sem auto-update,
+instalação existente, reexecução idempotente, aviso ARM64 e falhas de dependências.
 """
 
 from pathlib import Path
@@ -15,7 +16,6 @@ import os
 import pty
 import select
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -69,6 +69,7 @@ def build_mock_env(tmp_path: Path, **overrides):
         'curl_installed': True,
         'girus_installed': True,
         'girus_version': 'versão do girus-cli: 0.6.1',
+        'create_cluster_rc': 0,
         'kind_installed': True,
         'kubectl_installed': True,
         'kind_clusters': ['girus'],
@@ -76,17 +77,23 @@ def build_mock_env(tmp_path: Path, **overrides):
         'current_context': 'kind-girus',
         'girus_ns_exists': True,
         'backend_exists': True,
+        'rollout_status_rc': 0,
         'applied_cms': [],
         'loaded_templates': list(ALL_LAB_IDS),
         'api_up': True,
         'ui_up': True,
         'allow_api_up': True,
         'allow_ui_up': True,
+        'unrelated_8000': False,
+        'unrelated_8080_health_only': False,
+        'spoof_lab_in_description': False,
+        'wildcard_ports': [],
+        'pf_fail_ports': [],
+        'pf_stay_alive_secs': 0,
     }
     state.update(overrides)
     state_file.write_text(json.dumps(state), encoding='utf-8')
 
-    # Linkar utilitários POSIX estritamente necessários para setup.sh (isolando do PATH do host)
     for util in (
         'bash', 'sh', 'awk', 'grep', 'sed', 'tr', 'wc', 'head', 'cat',
         'mktemp', 'mkdir', 'rm', 'cp', 'df', 'dirname', 'env', 'printf',
@@ -111,6 +118,20 @@ else:
 """,
     )
 
+    write_executable(
+        bin_dir / 'ss',
+        f"""#!/usr/bin/env python3
+import fcntl, json
+sf = {str(state_file)!r}
+with open(sf + '.lock', 'a+') as lk:
+    fcntl.flock(lk.fileno(), fcntl.LOCK_SH)
+    s = json.loads(open(sf).read())
+print('State   Recv-Q Send-Q Local Address:Port Peer Address:Port')
+for p in s.get('wildcard_ports', []):
+    print(f'LISTEN  0      128    0.0.0.0:{{p}}       0.0.0.0:*')
+""",
+    )
+
     if state['git_installed']:
         write_executable(bin_dir / 'git', '#!/bin/sh\necho "git version 2.43.0"\n')
 
@@ -126,52 +147,65 @@ print('Docker version 27.0.0')
 """,
         )
 
-    # Criar shims de girus/kind/kubectl em staging_dir
     write_executable(
         staging_dir / 'girus',
         f"""#!/usr/bin/env python3
-import json, sys
+import fcntl, json, os, sys
 sf = {str(state_file)!r}
 lf = {str(log_file)!r}
 args = sys.argv[1:]
 with open(lf, 'a') as f:
     f.write('girus ' + ' '.join(args) + '\\n')
-s = json.loads(open(sf).read())
-if args[:1] == ['version']:
-    print(s['girus_version'])
-    sys.exit(0)
-if args[:1] == ['update']:
-    sys.stderr.write('ERROR: setup.sh must not auto-update girus\\n')
-    sys.exit(96)
-if args[:2] == ['create', 'cluster']:
-    if 'girus' not in s['kind_clusters']:
-        s['kind_clusters'].append('girus')
-    if 'kind-girus' not in s['contexts']:
-        s['contexts'].append('kind-girus')
-    # Simula efeito colateral real do kind create cluster alterando o current-context
-    s['current_context'] = 'kind-girus'
-    s['girus_ns_exists'] = True
-    s['backend_exists'] = True
-    # Com --skip-port-forward, API e UI ainda não estão expostas localmente
-    if '--skip-port-forward' in args:
-        s['api_up'] = False
-        s['ui_up'] = False
-    open(sf, 'w').write(json.dumps(s))
-    print('Cluster Girus criado')
-    sys.exit(0)
+
+def save_state(obj):
+    tmp = f'{{sf}}.{{os.getpid()}}.tmp'
+    with open(tmp, 'w') as fh:
+        fh.write(json.dumps(obj))
+    os.replace(tmp, sf)
+
+with open(sf + '.lock', 'a+') as lk:
+    fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+    s = json.loads(open(sf).read())
+    if args[:1] == ['version']:
+        print(s['girus_version'])
+        sys.exit(0)
+    if args[:1] == ['update']:
+        sys.stderr.write('ERROR: setup.sh must not auto-update girus\\n')
+        sys.exit(96)
+    if args[:2] == ['create', 'cluster']:
+        if 'girus' not in s['kind_clusters']:
+            s['kind_clusters'].append('girus')
+        if 'kind-girus' not in s['contexts']:
+            s['contexts'].append('kind-girus')
+        # Simula efeito colateral real do kind create cluster alterando o current-context
+        s['current_context'] = 'kind-girus'
+        if s['create_cluster_rc'] != 0:
+            save_state(s)
+            sys.stderr.write('ERROR: simulated girus create cluster failure\\n')
+            sys.exit(s['create_cluster_rc'])
+        s['girus_ns_exists'] = True
+        s['backend_exists'] = True
+        if '--skip-port-forward' in args:
+            s['api_up'] = False
+            s['ui_up'] = False
+        save_state(s)
+        print('Cluster Girus criado')
+        sys.exit(0)
 sys.exit(0)
 """,
     )
     write_executable(
         staging_dir / 'kind',
         f"""#!/usr/bin/env python3
-import json, sys
+import fcntl, json, sys
 sf = {str(state_file)!r}
 lf = {str(log_file)!r}
 args = sys.argv[1:]
 with open(lf, 'a') as f:
     f.write('kind ' + ' '.join(args) + '\\n')
-s = json.loads(open(sf).read())
+with open(sf + '.lock', 'a+') as lk:
+    fcntl.flock(lk.fileno(), fcntl.LOCK_SH)
+    s = json.loads(open(sf).read())
 if args[:2] == ['get', 'clusters']:
     for c in s['kind_clusters']:
         print(c)
@@ -182,7 +216,7 @@ sys.exit(1)
     write_executable(
         staging_dir / 'kubectl',
         f"""#!/usr/bin/env python3
-import fcntl, json, os, re, sys
+import fcntl, json, os, re, sys, time
 sf = {str(state_file)!r}
 lf = {str(log_file)!r}
 lockf = sf + '.lock'
@@ -196,6 +230,7 @@ def save_state(obj):
         fh.write(json.dumps(obj))
     os.replace(tmp, sf)
 
+stay_alive = 0
 with open(lockf, 'a+') as lk:
     fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
     s = json.loads(open(sf).read())
@@ -220,7 +255,6 @@ with open(lockf, 'a+') as lk:
         print(f'Switched to context "{{target}}".')
         sys.exit(0)
 
-    # Exigir --context kind-girus em todas as demais operações
     if len(args) < 3 or args[0] != '--context' or args[1] != 'kind-girus':
         sys.stderr.write(f'ERROR: missing explicit --context kind-girus in {{args}}\\n')
         sys.exit(98)
@@ -246,13 +280,15 @@ with open(lockf, 'a+') as lk:
         sys.exit(0)
 
     if rest[:2] == ['rollout', 'restart']:
-        # Simula queda do port-forward do backend ao reiniciar o deployment
         s['api_up'] = False
         save_state(s)
         print('deployment.apps/girus-backend restarted')
         sys.exit(0)
 
     if rest[:2] == ['rollout', 'status']:
+        if s['rollout_status_rc'] != 0:
+            sys.stderr.write('error: timed out waiting for the condition\\n')
+            sys.exit(s['rollout_status_rc'])
         print('deployment "girus-backend" successfully rolled out')
         sys.exit(0)
 
@@ -264,15 +300,20 @@ with open(lockf, 'a+') as lk:
         if '--address' not in rest or rest[rest.index('--address') + 1] != '127.0.0.1':
             sys.stderr.write(f'ERROR: port-forward must bind strictly to 127.0.0.1: {{rest}}\\n')
             sys.exit(97)
+        for p in s.get('pf_fail_ports', []):
+            if f'{{p}}:' in ' '.join(rest):
+                sys.stderr.write(f'Unable to listen on port {{p}}: bind: address already in use\\n')
+                sys.exit(1)
         if 'svc/girus-backend' in rest and s['allow_api_up']:
             s['api_up'] = True
         if 'svc/girus-frontend' in rest and s['allow_ui_up']:
             s['ui_up'] = True
+        stay_alive = s.get('pf_stay_alive_secs', 0)
         save_state(s)
-        sys.exit(0)
 
-    sys.stderr.write(f'Unexpected kubectl args: {{args}}\\n')
-    sys.exit(1)
+if stay_alive > 0:
+    time.sleep(stay_alive)
+sys.exit(0)
 """,
     )
 
@@ -307,26 +348,60 @@ with open(lf, 'a') as f:
 with open(lockf, 'a+') as lk:
     fcntl.flock(lk.fileno(), fcntl.LOCK_SH)
     s = json.loads(open(sf).read())
+
 if '-o' in args:
     out_path = args[args.index('-o') + 1]
     shutil.copy2({str(installer_payload)!r}, out_path)
     sys.exit(0)
-if any('/api/v1/health' in a for a in args):
-    if s['api_up']:
+
+url = next((a for a in args if a.startswith('http://') or a.startswith('https://')), '')
+
+# Porta 8000 (frontend)
+if '127.0.0.1:8000' in url:
+    if s.get('unrelated_8000'):
+        if url.rstrip('/').endswith(':8000'):
+            print('<html><body><h1>Directory listing for /tmp</h1></body></html>')
+            sys.exit(0)
+        sys.exit(22)  # 404 para /api/v1/health e /api/v1/templates
+    if not s['ui_up']:
+        sys.exit(7)
+    if '/api/v1/health' in url:
+        if s['api_up']:
+            print('{{"status":"ok"}}')
+            sys.exit(0)
+        sys.exit(22)
+    if '/api/v1/templates' in url:
+        if s['api_up']:
+            if s.get('spoof_lab_in_description'):
+                payload = {{'templates': [{{'name': 'outro-lab', 'description': ' '.join(s['loaded_templates'])}}]}}
+            else:
+                payload = {{'templates': [{{'name': tid, 'title': tid}} for tid in s['loaded_templates']]}}
+            print(json.dumps(payload))
+            sys.exit(0)
+        sys.exit(22)
+    print('<html><title>GIRUS</title></html>')
+    sys.exit(0)
+
+# Porta 8080 (backend API)
+if '127.0.0.1:8080' in url:
+    if s.get('unrelated_8080_health_only'):
+        if '/api/v1/health' in url:
+            print('OK')
+            sys.exit(0)
+        sys.exit(22)
+    if not s['api_up']:
+        sys.exit(7)
+    if '/api/v1/health' in url:
         print('{{"status":"ok"}}')
         sys.exit(0)
-    sys.exit(7)
-if any('/api/v1/templates' in a for a in args):
-    if s['api_up']:
-        payload = {{'templates': [{{'name': tid, 'title': tid}} for tid in s['loaded_templates']]}}
+    if '/api/v1/templates' in url:
+        if s.get('spoof_lab_in_description'):
+            payload = {{'templates': [{{'name': 'outro-lab', 'description': ' '.join(s['loaded_templates'])}}]}}
+        else:
+            payload = {{'templates': [{{'name': tid, 'title': tid}} for tid in s['loaded_templates']]}}
         print(json.dumps(payload))
         sys.exit(0)
-    sys.exit(7)
-if any('127.0.0.1:8000' in a for a in args):
-    if s['ui_up']:
-        print('<html>Girus</html>')
-        sys.exit(0)
-    sys.exit(7)
+
 sys.exit(0)
 """,
         )
@@ -355,7 +430,6 @@ def run_setup(env: dict, args: list[str] | None = None):
 
 
 def run_setup_pty(env: dict, answer: str, args: list[str] | None = None):
-    """Executa setup.sh em pseudo-TTY real para testar autorização interativa [s/N]."""
     master_fd, slave_fd = pty.openpty()
     cmd = [str(SETUP_SH)] + (args or [])
     proc = subprocess.Popen(
@@ -420,6 +494,7 @@ class TestSetupScript(unittest.TestCase):
             )
             rc, out, err = run_setup(env, ['--yes'])
             self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
+            self.assertIn('Terminal não interativo detectado', err)
             log = log_file.read_text(encoding='utf-8')
             self.assertIn('official-installer-executed', log)
             self.assertIn('girus create cluster --skip-browser --skip-port-forward', log)
@@ -430,10 +505,10 @@ class TestSetupScript(unittest.TestCase):
             state = json.loads(state_file.read_text(encoding='utf-8'))
             self.assertEqual(sorted(state['applied_cms']), sorted(ALL_CONFIGMAPS))
 
-    def test_context_restored_after_create_cluster_side_effect(self):
-        """Simula girus create cluster alterando current-context e comprova restauração do contexto original."""
+    def test_context_restored_after_create_cluster_side_effect_and_failure(self):
+        orig_ctx = 'arn:aws:eks:us-east-1:123:cluster/prod'
+        # 1. Sucesso na criação: restaura contexto original
         with tempfile.TemporaryDirectory() as tmp:
-            orig_ctx = 'arn:aws:eks:us-east-1:123:cluster/prod'
             env, log_file, state_file = build_mock_env(
                 Path(tmp),
                 kind_clusters=[],
@@ -450,14 +525,27 @@ class TestSetupScript(unittest.TestCase):
             self.assertEqual(state['current_context'], orig_ctx)
             log = log_file.read_text(encoding='utf-8')
             self.assertIn(f'kubectl config use-context {orig_ctx}', log)
-            self.assertIn('girus create cluster --skip-browser --skip-port-forward', log)
-            # Nenhuma operação de recurso foi executada no contexto externo
             for line in log.splitlines():
                 if line.startswith('kubectl ') and not line.startswith('kubectl config '):
                     self.assertIn('--context kind-girus', line)
 
+        # 2. Falha no girus create cluster após alterar contexto: trap EXIT deve restaurar contexto
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(
+                Path(tmp),
+                kind_clusters=[],
+                contexts=[orig_ctx],
+                current_context=orig_ctx,
+                create_cluster_rc=1,
+                girus_ns_exists=False,
+                backend_exists=False,
+            )
+            rc, _, _ = run_setup(env)
+            self.assertNotEqual(rc, 0)
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertEqual(state['current_context'], orig_ctx)
+
     def test_fresh_install_authorization_controls(self):
-        # 1. Não interativo sem --yes deve abortar sem executar instalador
         with tempfile.TemporaryDirectory() as tmp:
             env, log_file, _ = build_mock_env(
                 Path(tmp),
@@ -472,7 +560,6 @@ class TestSetupScript(unittest.TestCase):
             self.assertIn('--yes', err)
             self.assertNotIn('official-installer-executed', log_file.read_text(encoding='utf-8'))
 
-        # 2. Interativo respondendo 'n' deve recusar e não executar instalador
         with tempfile.TemporaryDirectory() as tmp:
             env, log_file, _ = build_mock_env(
                 Path(tmp),
@@ -487,7 +574,6 @@ class TestSetupScript(unittest.TestCase):
             self.assertIn('não autorizada', combined)
             self.assertNotIn('official-installer-executed', log_file.read_text(encoding='utf-8'))
 
-        # 3. Interativo respondendo 's' deve autorizar e concluir
         with tempfile.TemporaryDirectory() as tmp:
             env, log_file, state_file = build_mock_env(
                 Path(tmp),
@@ -523,28 +609,90 @@ class TestSetupScript(unittest.TestCase):
             self.assertNotIn('delete', log)
             self.assertIn('v0.6.1', out)
             self.assertIn('não são atualizadas automaticamente', out)
-            # Após restart do backend, restaura encaminhamento do backend em 127.0.0.1
             self.assertIn('kubectl --context kind-girus port-forward -n girus --address 127.0.0.1 svc/girus-backend 8080:8080', log)
             state = json.loads(state_file.read_text(encoding='utf-8'))
             self.assertEqual(sorted(state['applied_cms']), sorted(ALL_CONFIGMAPS))
 
-    def test_does_not_kill_third_party_processes(self):
-        """Mesmo se o arquivo de PID apontar para um processo de terceiro, setup.sh não pode encerrá-lo."""
+    def test_does_not_kill_third_party_or_other_cluster_port_forward(self):
+        """Não pode encerrar processo de terceiro nem port-forward de outro cluster."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             env, _, _ = build_mock_env(tmp_path)
             third_party = subprocess.Popen(['sleep', '30'])
+            other_cluster_pf = subprocess.Popen(
+                ['python3', '-c', 'import time; time.sleep(30)', '--context', 'arn:aws:eks:prod', 'port-forward', 'svc/girus-backend', '9090:8080']
+            )
             try:
                 girus_dir = tmp_path / '.girus'
                 girus_dir.mkdir(parents=True, exist_ok=True)
-                (girus_dir / 'setup-pf-backend.pid').write_text(f'{third_party.pid}\n', encoding='utf-8')
+                (girus_dir / 'setup-pf-backend.pid').write_text(f'{other_cluster_pf.pid}\n', encoding='utf-8')
+                (girus_dir / 'setup-pf-frontend.pid').write_text(f'{third_party.pid}\n', encoding='utf-8')
                 rc, out, err = run_setup(env)
                 self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
-                # Processo de terceiro deve continuar vivo!
-                self.assertIsNone(third_party.poll(), msg='setup.sh encerrou indevidamente um processo de terceiro!')
+                self.assertIsNone(third_party.poll(), msg='setup.sh encerrou processo de terceiro!')
+                self.assertIsNone(other_cluster_pf.poll(), msg='setup.sh encerrou port-forward de outro cluster!')
             finally:
-                third_party.terminate()
-                third_party.wait(timeout=5)
+                for proc in (third_party, other_cluster_pf):
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+
+    def test_rejects_unrelated_http_services_on_8000_and_8080(self):
+        """Regressão DEF-01/DEF-02: HTTP 200 de serviços alheios em 8000/8080 não pode gerar falso positivo."""
+        # Serviço não relacionado respondendo 200 em 127.0.0.1:8000 (404 em /api/v1/*)
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, _ = build_mock_env(Path(tmp), unrelated_8000=True, allow_ui_up=False)
+            rc, out, err = run_setup(env)
+            self.assertNotEqual(rc, 0, msg=f'Falso positivo com serviço alheio na porta 8000!\nstdout={out}\nstderr={err}')
+            self.assertNotIn('preparado e verificado com sucesso', out)
+
+        # Serviço não relacionado respondendo 200 em 127.0.0.1:8080/api/v1/health (404 em /templates)
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, _ = build_mock_env(Path(tmp), unrelated_8080_health_only=True, allow_api_up=False)
+            rc, out, err = run_setup(env)
+            self.assertNotEqual(rc, 0, msg=f'Falso positivo com serviço alheio na porta 8080!\nstdout={out}\nstderr={err}')
+            self.assertNotIn('preparado e verificado com sucesso', out)
+
+        # JSON /api/v1/templates com IDs apenas na descrição (não em .templates[].name)
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, _ = build_mock_env(Path(tmp), spoof_lab_in_description=True)
+            rc, out, err = run_setup(env)
+            self.assertNotEqual(rc, 0, msg=f'Falso positivo com lab ID fora de .templates[].name!\nstdout={out}\nstderr={err}')
+            self.assertNotIn('preparado e verificado com sucesso', out)
+
+    def test_rejects_preexisting_wildcard_0000_exposure(self):
+        """Regressão DEF-03: exposição preexistente em 0.0.0.0:8000/8080 não pode ser aceita silenciosamente."""
+        for port in (8000, 8080):
+            with self.subTest(port=port):
+                with tempfile.TemporaryDirectory() as tmp:
+                    env, _, _ = build_mock_env(Path(tmp), wildcard_ports=[port])
+                    rc, out, err = run_setup(env)
+                    self.assertNotEqual(rc, 0, msg=f'Aceitou silenciosamente exposição em 0.0.0.0:{port}!')
+                    self.assertIn('0.0.0.0', err, msg=f'stderr={err}')
+                    self.assertNotIn('preparado e verificado com sucesso', out)
+
+    def test_cleans_up_newly_started_port_forward_on_partial_failure(self):
+        """Regressão DEF-04: port-forward iniciado na execução atual não pode ficar órfão se verificação falhar."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env, _, _ = build_mock_env(
+                tmp_path,
+                loaded_templates=ALL_LAB_IDS[:-1],  # força falha em verify_labs_and_endpoints
+                pf_stay_alive_secs=30,
+            )
+            rc, _, _ = run_setup(env)
+            self.assertNotEqual(rc, 0)
+            pid_file = tmp_path / '.girus' / 'setup-pf-backend.pid'
+            if pid_file.exists():
+                pid = int(pid_file.read_text(encoding='utf-8').strip())
+                try:
+                    with self.assertRaises(ProcessLookupError, msg=f'Port-forward órfão ainda vivo (PID {pid})!'):
+                        os.kill(pid, 0)
+                finally:
+                    try:
+                        os.kill(pid, 15)
+                    except ProcessLookupError:
+                        pass
 
     def test_idempotent_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -561,7 +709,6 @@ class TestSetupScript(unittest.TestCase):
             self.assertEqual(sorted(state['applied_cms']), sorted(ALL_CONFIGMAPS))
 
     def test_external_cluster_is_never_modified(self):
-        # Contexto atual aponta para cluster prod externo; setup.sh opera apenas em --context kind-girus
         with tempfile.TemporaryDirectory() as tmp:
             env, log_file, _ = build_mock_env(
                 Path(tmp),
@@ -575,12 +722,8 @@ class TestSetupScript(unittest.TestCase):
             self.assertNotIn('cluster/prod', log)
             self.assertIn('Contexto atual do kubectl', out)
 
-        # Cluster Kind chamado 'girus' sem namespace 'girus' NÃO pode ser modificado
         with tempfile.TemporaryDirectory() as tmp:
-            env, log_file, _ = build_mock_env(
-                Path(tmp),
-                girus_ns_exists=False,
-            )
+            env, log_file, _ = build_mock_env(Path(tmp), girus_ns_exists=False)
             rc, _, err = run_setup(env)
             self.assertNotEqual(rc, 0)
             self.assertIn('não possui o namespace', err)
@@ -589,7 +732,6 @@ class TestSetupScript(unittest.TestCase):
             self.assertNotIn('delete', log)
 
     def test_fails_when_api_or_web_ui_is_unavailable(self):
-        # API indisponível -> falha obrigatória (não declara conclusão)
         with tempfile.TemporaryDirectory() as tmp:
             env, _, _ = build_mock_env(Path(tmp), api_up=False, allow_api_up=False)
             rc, out, err = run_setup(env)
@@ -597,7 +739,6 @@ class TestSetupScript(unittest.TestCase):
             self.assertIn('API do Girus', err)
             self.assertNotIn('preparado e verificado com sucesso', out)
 
-        # Interface web indisponível -> falha obrigatória (não declara conclusão)
         with tempfile.TemporaryDirectory() as tmp:
             env, _, _ = build_mock_env(Path(tmp), ui_up=False, allow_ui_up=False)
             rc, out, err = run_setup(env)
@@ -614,6 +755,8 @@ class TestSetupScript(unittest.TestCase):
             ({'kind_installed': False}, 'kind'),
             ({'kubectl_installed': False}, 'kubectl'),
             ({'uname_s': 'MINGW64_NT-10.0'}, 'WSL2'),
+            ({'rollout_status_rc': 1}, 'rollout'),
+            ({'pf_fail_ports': [8080], 'api_up': False, 'allow_api_up': False}, '8080'),
             ({'loaded_templates': ALL_LAB_IDS[:-1]}, 'iteam-observabilidade'),
         ]
         for overrides, expected_text in cases:
