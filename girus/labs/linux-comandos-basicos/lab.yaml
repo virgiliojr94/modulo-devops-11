@@ -1,3 +1,8 @@
+# Origem: internal/templates/manifests/lab_11_linux_comandos-basicos.yaml
+# Projeto upstream: LINUXtips / badtuxx/girus-cli (v0.6.1) — https://github.com/badtuxx/girus-cli
+# Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
+# Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
+# Modificação local (2026-12-08): correção pontual de sintaxe YAML no bloco lab.yaml (aspas em 'dorme').
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -5,7 +5,7 @@ Seis manifests `ConfigMap` (`app: girus-lab-template`, namespace `girus`), segui
 | Lab (`girus/labs/<nome>`) | Aula | Estratégia | Imagem | Privilegiado | Requisito específico |
 |---|---|---|---|---|---|
 | `iteam-git` | 01 | `CREATE` | `linuxtips/girus-devops:0.1` | `false` | `git` na imagem |
-| `linux-comandos-basicos` | 02 | `PATCH` | `linuxtips/girus-devops:0.1` | `false` (padrão) | Patch mínimo de 1 linha na linha 212 (`"dorme"` → `'dorme'`) sobre o lab oficial GPL-3.0 |
+| `linux-comandos-basicos` | 02 | `PATCH` | `linuxtips/girus-devops:0.1` | `false` (padrão) | Patch mínimo de 1 linha (`"dorme"` → `'dorme'`) sobre lab oficial redistribuído sob GPL-3.0 ([LICENSE](labs/linux-comandos-basicos/LICENSE)) |
 | `iteam-ci-local` | 04/05 | `CREATE` | `linuxtips/girus-devops:0.1` | `true` | Node local ou Docker (`inicia-docker`) + `node:22-alpine`; starter em `/tmp/iteam-ci` |
 | `iteam-terraform-local` | 06 | `CREATE` | `linuxtips/girus-devops:0.1` | `false` | Terraform >= 1.4 (`terraform_data`, sem cloud nem privilégio) |
 | `iteam-kubernetes` | 07 | `EXTEND` | `linuxtips/girus-kind-single-node:0.1` | `true` | Extensão mínima de `kubernetes-deployment`: Nginx 2→4, Service, HTTP 200, self-healing e limpeza |
@@ -43,12 +43,21 @@ kubectl get configmaps -n girus -l app=girus-lab-template
 
 Se utilizar a alternativa manual e a interface em `http://localhost:8000` desconectar após o reinício do backend, reative o port-forward (`kubectl port-forward -n girus svc/girus-backend 8080:8080` e `svc/girus-frontend 8000:80`). Não modifique a imagem nem os manifests base do backend.
 
-Para remover apenas os laboratórios adicionados pelo módulo (mantendo o cluster intacto), após encerrar as sessões:
+Para remover **apenas os laboratórios próprios ITEAM**, preservando o laboratório oficial modificado `linux-comandos-basicos`, após encerrar as sessões:
 
 ```bash
-kubectl delete -f girus/labs/ -R
+kubectl config current-context
+for f in girus/labs/iteam-*/lab.yaml; do
+  kubectl delete -f "$f"
+done
 kubectl rollout restart deployment/girus-backend -n girus
+kubectl rollout status deployment/girus-backend -n girus --timeout=60s
 ```
+
+> **Não execute `kubectl delete -f girus/labs/ -R`:** isso removeria o `ConfigMap` oficial `linux-comandos-basicos-lab` do cluster. Caso deseje restaurar a versão upstream desse laboratório, execute explicitamente `girus create lab linux-comandos-basicos`.
+
+## Licenciamento do laboratório Linux redistribuído
+O arquivo `girus/labs/linux-comandos-basicos/lab.yaml` redistribui uma versão minimamente corrigida do template oficial de `badtuxx/girus-cli` sob a **GNU GPL-3.0**. O diretório inclui aviso destacado de modificação/data no cabeçalho do YAML e a cópia integral da licença em [labs/linux-comandos-basicos/LICENSE](labs/linux-comandos-basicos/LICENSE), em conformidade com as seções 4 e 5 da GPL-3.0, mantendo-se como obra agregada independente dos demais materiais do curso.
 
 ## Preparar CI local (`iteam-ci-local`)
 Dentro do terminal do lab, clone o repositório publicado do curso, copie `starter/.` para `/tmp/iteam-ci/` e entre nesse diretório. Como `linuxtips/girus-devops:0.1` não possui Node.js pré-instalado, valide `docker info || inicia-docker` e utilize `node:22-alpine`. O lab verifica build e falha controlada localmente; não substitui runs reais do GitHub Actions.
