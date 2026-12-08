@@ -13,6 +13,7 @@ permanece BLOCKED até execução em ambiente com Girus instalado).
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -753,6 +754,489 @@ class TestPatchedLinuxLab(unittest.TestCase):
             rc, out, _ = run_validator(t1_dir_cmd, cwd=tmp_path)
             self.assertEqual(rc, 0)
             self.assertEqual(out, 'ok')
+
+
+def extract_girus_copyable_commands(task: dict) -> list[str]:
+    """Replica exatamente LabWorkspace.tsx:renderStep (step.match(/`([^`]+)`/))."""
+    commands = []
+    for step in task['steps']:
+        m = re.search(r'`([^`]+)`', step)
+        if m:
+            commands.append(m.group(1))
+    return commands
+
+
+class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
+    """Testa contrato real de renderização do frontend Girus e execução literal dos comandos apresentados."""
+
+    def test_girus_render_step_contract_all_six_labs(self):
+        all_labs = [
+            'iteam-git',
+            'linux-comandos-basicos',
+            'iteam-ci-local',
+            'iteam-terraform-local',
+            'iteam-kubernetes',
+            'iteam-observabilidade',
+        ]
+        plain_forbidden = re.compile(r'(`|\*\*|__|</?[a-zA-Z][^>]*>)')
+        for lab_name in all_labs:
+            lab = load_lab(lab_name)
+            self.assertIsNone(plain_forbidden.search(lab.get('description', '')), f'{lab_name}.description')
+            for t_idx, task in enumerate(lab['tasks'], 1):
+                self.assertIsNone(plain_forbidden.search(task.get('description', '')), f'{lab_name} T{t_idx}.description')
+                for tip in task.get('tips') or []:
+                    self.assertIsNone(plain_forbidden.search(tip.get('title', '')), f'{lab_name} T{t_idx} tip.title')
+                cmds = []
+                for s_idx, step in enumerate(task['steps'], 1):
+                    if '`' in step:
+                        self.assertRegex(
+                            step.strip(),
+                            r'^`[^`]+`$',
+                            msg=f'Step truncável na UI do Girus em {lab_name} T{t_idx} S{s_idx}: {step!r}',
+                        )
+                        cmd = step.strip()[1:-1]
+                        cmds.append(cmd)
+                        syn = subprocess.run(['bash', '-n', '-c', cmd], capture_output=True, text=True)
+                        self.assertEqual(syn.returncode, 0, msg=f'bash -n falhou em {lab_name} T{t_idx} S{s_idx}: {syn.stderr}')
+                self.assertGreater(len(cmds), 0, msg=f'{lab_name} T{t_idx} sem comandos copiáveis')
+
+    def test_walkthrough_iteam_git_clean_state_real(self):
+        lab = load_lab('iteam-git')
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = Path(tmp) / 'iteam-git'
+            repl = {'/tmp/iteam-git': str(repo_dir)}
+
+            # Tarefa 1: rejeita estado limpo -> executa SOMENTE comandos extraídos -> aprova
+            t1_val = lab['tasks'][0]['validation'][0]['command']
+            rc, out, _ = run_validator(t1_val, cwd=Path(tmp), replacements=repl)
+            self.assertNotEqual(out, 'ITEAM_OK')
+            for cmd in extract_girus_copyable_commands(lab['tasks'][0]):
+                rc_s, _, err_s = run_validator(cmd, cwd=Path(tmp), replacements=repl)
+                self.assertEqual(rc_s, 0, msg=f'Comando T1 falhou ({cmd}): {err_s}')
+            rc, out, err = run_validator(t1_val, cwd=Path(tmp), replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ITEAM_OK')
+
+            # Tarefa 2: rejeita antes do merge -> executa SOMENTE comandos extraídos -> aprova
+            t2_val = lab['tasks'][1]['validation'][0]['command']
+            rc, out, _ = run_validator(t2_val, cwd=Path(tmp), replacements=repl)
+            self.assertNotEqual(out, 'ITEAM_OK')
+            for cmd in extract_girus_copyable_commands(lab['tasks'][1]):
+                rc_s, _, err_s = run_validator(cmd, cwd=Path(tmp), replacements=repl)
+                self.assertEqual(rc_s, 0, msg=f'Comando T2 falhou ({cmd}): {err_s}')
+            rc, out, err = run_validator(t2_val, cwd=Path(tmp), replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ITEAM_OK')
+
+    def test_walkthrough_iteam_ci_local_clean_state_real(self):
+        lab = load_lab('iteam-ci-local')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ci_dir = tmp_path / 'iteam-ci'
+            clone_dir = tmp_path / 'modulo-devops-11'
+            bak_file = tmp_path / 'iteam-ci-status.bak'
+            repl = {
+                '/tmp/modulo-devops-11': str(clone_dir),
+                '/tmp/iteam-ci-status.bak': str(bak_file),
+                '/tmp/iteam-ci': str(ci_dir),
+            }
+            # Redireciona o git clone público para o repo local via GIT_CONFIG_* sem alterar o comando do aluno
+            env = os.environ.copy()
+            env['GIT_CONFIG_COUNT'] = '1'
+            env['GIT_CONFIG_KEY_0'] = f'url.file://{ROOT}.insteadOf'
+            env['GIT_CONFIG_VALUE_0'] = 'https://github.com/virgiliojr94/modulo-devops-11.git'
+
+            # Tarefa 1: negativo -> executa comandos extraídos -> positivo
+            t1_val = lab['tasks'][0]['validation'][0]['command']
+            rc, out, _ = run_validator(t1_val, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(out, 'ITEAM_OK')
+            for cmd in extract_girus_copyable_commands(lab['tasks'][0]):
+                rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc_s, 0, msg=f'Comando CI T1 falhou ({cmd}): {err_s}')
+            rc, out, err = run_validator(t1_val, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ITEAM_OK')
+
+            # Tarefa 2: negativo -> backup + falha + log/rc -> ainda negativo antes da restauração -> restaura -> positivo
+            t2_val = lab['tasks'][1]['validation'][0]['command']
+            rc, out, _ = run_validator(t2_val, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(out, 'ITEAM_OK')
+            t2_cmds = extract_girus_copyable_commands(lab['tasks'][1])
+            self.assertEqual(len(t2_cmds), 4)
+            for cmd in t2_cmds[:3]:
+                rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc_s, 0, msg=f'Comando CI T2 falhou ({cmd}): {err_s}')
+            # Antes de restaurar src/status.js, validador DEVE rejeitar
+            rc_mid, out_mid, _ = run_validator(t2_val, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(out_mid, 'ITEAM_OK')
+            # Último comando restaura backup e confirma npm test verde
+            rc_s, _, err_s = run_validator(t2_cmds[3], cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc_s, 0, msg=f'Restauração CI T2 falhou: {err_s}')
+            rc, out, err = run_validator(t2_val, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ITEAM_OK')
+
+    def test_walkthrough_linux_comandos_basicos_clean_state_real(self):
+        lab = load_lab('linux-comandos-basicos')
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            env = os.environ.copy()
+            env['HOME'] = str(fake_home)
+
+            # Tarefas 1, 2 e 4: execução 100% real em HOME isolado
+            for t_idx in (0, 1, 3):
+                task = lab['tasks'][t_idx]
+                for v in task['validation']:
+                    _, out_before, _ = run_validator(v['command'], cwd=fake_home, env=env)
+                    self.assertNotEqual(out_before, v['expectedOutput'], msg=f'Linux T{t_idx + 1} deveria falhar antes')
+                for cmd in extract_girus_copyable_commands(task):
+                    rc_s, _, err_s = run_validator(cmd, cwd=fake_home, env=env)
+                    self.assertEqual(rc_s, 0, msg=f'Linux T{t_idx + 1} comando falhou ({cmd}): {err_s}')
+                for v in task['validation']:
+                    rc, out, err = run_validator(v['command'], cwd=fake_home, env=env)
+                    self.assertEqual(rc, 0, msg=f'Linux T{t_idx + 1} validador falhou: {err}')
+                    self.assertEqual(out, v['expectedOutput'])
+
+            # Tarefa 3: isolada com shims sleep/ps/pkill para nunca interferir em processos do host
+            bin_dir = fake_home / 'bin'
+            bin_dir.mkdir()
+            state_file = fake_home / 'sleep_active'
+            write_executable(
+                bin_dir / 'sleep',
+                f"""#!/usr/bin/env python3
+import sys
+if len(sys.argv) > 1 and int(float(sys.argv[1])) >= 60:
+    open({str(state_file)!r}, 'w').write('running')
+""",
+            )
+            write_executable(
+                bin_dir / 'ps',
+                f"""#!/usr/bin/env python3
+import os
+print('USER PID %CPU %MEM COMMAND')
+if os.path.exists({str(state_file)!r}):
+    print('root 999 0.0 0.0 sleep 300')
+""",
+            )
+            write_executable(
+                bin_dir / 'pkill',
+                f"""#!/usr/bin/env python3
+import os
+if os.path.exists({str(state_file)!r}):
+    os.remove({str(state_file)!r})
+""",
+            )
+            t3_env = env.copy()
+            t3_env['PATH'] = f"{bin_dir}:{env['PATH']}"
+            t3_cmds = extract_girus_copyable_commands(lab['tasks'][2])
+            t3_val = lab['tasks'][2]['validation'][0]['command']
+            # Executa até antes do pkill -> processo sleep ativo DEVE falhar no validador
+            for cmd in t3_cmds[:-1]:
+                run_validator(cmd, cwd=fake_home, env=t3_env)
+            _, out_mid, _ = run_validator(t3_val, cwd=fake_home, env=t3_env)
+            self.assertNotEqual(out_mid, 'ok')
+            # Executa último comando (pkill sleep || true) -> validador DEVE aprovar
+            rc_last, _, err_last = run_validator(t3_cmds[-1], cwd=fake_home, env=t3_env)
+            self.assertEqual(rc_last, 0, msg=err_last)
+            rc, out, _ = run_validator(t3_val, cwd=fake_home, env=t3_env)
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, 'ok')
+
+    def test_walkthrough_terraform_kubernetes_observabilidade_simulated(self):
+        # 1. iteam-terraform-local (shim stateful completo)
+        tf_lab = load_lab('iteam-terraform-local')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            tf_dir = tmp_path / 'iteam-tf'
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            state_meta = tmp_path / 'tf_meta.json'
+            state_meta.write_text(json.dumps({'inited': False, 'applied': False, 'serial': 0}), encoding='utf-8')
+            write_executable(
+                bin_dir / 'terraform',
+                f"""#!/usr/bin/env python3
+import json, pathlib, sys
+args = sys.argv[1:]
+meta_p = pathlib.Path({str(state_meta)!r})
+meta = json.loads(meta_p.read_text())
+cwd = pathlib.Path.cwd()
+if args[:1] == ['version']:
+    print('Terraform v1.9.0')
+    sys.exit(0)
+if args[:1] == ['fmt']:
+    sys.exit(0 if (cwd / 'main.tf').exists() else 1)
+if args[:1] == ['init']:
+    meta['inited'] = True
+    meta_p.write_text(json.dumps(meta))
+    sys.exit(0)
+if args[:1] == ['validate']:
+    sys.exit(0 if meta['inited'] and 'terraform_data' in (cwd / 'main.tf').read_text() else 1)
+if args[:1] == ['plan']:
+    if any(a.startswith('-out=') for a in args):
+        (cwd / 'local.tfplan').write_text('plan')
+        sys.exit(0)
+    if '-detailed-exitcode' in args:
+        sys.exit(0 if meta['applied'] else 2)
+if args[:1] == ['apply']:
+    meta['applied'] = True
+    meta['serial'] = 1
+    meta_p.write_text(json.dumps(meta))
+    (cwd / 'terraform.tfstate').write_text(json.dumps({{'version': 4, 'serial': 1}}))
+    sys.exit(0)
+if args[:1] == ['destroy']:
+    meta['applied'] = False
+    meta['serial'] = 2
+    meta_p.write_text(json.dumps(meta))
+    (cwd / 'terraform.tfstate').write_text(json.dumps({{'version': 4, 'serial': 2}}))
+    sys.exit(0)
+if args[:2] == ['state', 'list']:
+    if meta['applied']:
+        print('terraform_data.lab')
+    sys.exit(0)
+sys.exit(1)
+""",
+            )
+            env = os.environ.copy()
+            env['PATH'] = f"{bin_dir}:{env['PATH']}"
+            repl = {'/tmp/iteam-tf': str(tf_dir)}
+            for idx, task in enumerate(tf_lab['tasks'], 1):
+                val_cmd = task['validation'][0]['command']
+                _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'TF T{idx} passou antes da hora')
+                for cmd in extract_girus_copyable_commands(task):
+                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                    self.assertEqual(rc_s, 0, msg=f'TF T{idx} comando falhou ({cmd}): {err_s}')
+                rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, 'ITEAM_OK')
+
+        # 2. iteam-kubernetes (shim stateful completo cobrindo T1..T4)
+        k8s_lab = load_lab('iteam-kubernetes')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            k8s_dir = tmp_path / 'iteam-k8s'
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            k8s_state = tmp_path / 'k8s.json'
+            k8s_state.write_text(
+                json.dumps({'ns': False, 'replicas': 0, 'svc': False, 'pods': []}),
+                encoding='utf-8',
+            )
+            write_executable(
+                bin_dir / 'kubectl',
+                f"""#!/usr/bin/env python3
+import json, pathlib, sys
+sp = pathlib.Path({str(k8s_state)!r})
+st = json.loads(sp.read_text())
+args = sys.argv[1:]
+if args[:2] == ['config', 'current-context']:
+    print('kind-girus-lab')
+    sys.exit(0)
+if args[:2] == ['get', 'nodes']:
+    if any('InternalIP' in a for a in args):
+        print('172.18.0.2')
+    else:
+        print('node/girus-lab-control-plane')
+    sys.exit(0)
+if args == ['get', 'namespaces']:
+    print('default')
+    sys.exit(0)
+if args[:2] == ['get', 'namespace']:
+    ns = args[2]
+    if ns == 'iteam-k8s' and st['ns']:
+        print('iteam-k8s')
+        sys.exit(0)
+    sys.stderr.write(f'Error from server (NotFound): namespaces "{{ns}}" not found\\n')
+    sys.exit(1)
+if args[:3] == ['create', 'namespace', 'iteam-k8s']:
+    st['ns'] = True
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:3] == ['delete', 'namespace', 'iteam-k8s']:
+    st['ns'] = False
+    st['replicas'] = 0
+    st['svc'] = False
+    st['pods'] = []
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:2] == ['-n', 'iteam-k8s']:
+    rest = args[2:]
+    if rest[:2] == ['create', 'deployment']:
+        st['replicas'] = 2
+        st['pods'] = ['nginx-app-a1', 'nginx-app-a2']
+        sp.write_text(json.dumps(st))
+        sys.exit(0)
+    if rest[:2] == ['rollout', 'status']:
+        print('deployment "nginx-app" successfully rolled out')
+        sys.exit(0)
+    if rest[:2] == ['expose', 'deployment']:
+        st['svc'] = True
+        sp.write_text(json.dumps(st))
+        sys.exit(0)
+    if rest[:2] == ['scale', 'deployment']:
+        st['replicas'] = 4
+        st['pods'] = ['nginx-app-a1', 'nginx-app-a2', 'nginx-app-a3', 'nginx-app-a4']
+        sp.write_text(json.dumps(st))
+        sys.exit(0)
+    if rest[:2] == ['delete', 'pod']:
+        target = rest[2]
+        st['pods'] = [p for p in st['pods'] if p != target] + ['nginx-app-new5']
+        sp.write_text(json.dumps(st))
+        sys.exit(0)
+    if rest[:2] == ['get', 'deployment']:
+        if not st['replicas']:
+            sys.exit(1)
+        joined = ' '.join(rest)
+        if 'containers[0].image' in joined:
+            print('nginx:alpine')
+        elif 'matchLabels.app' in joined:
+            print('nginx-app')
+        elif 'spec.replicas' in joined or 'readyReplicas' in joined:
+            print(st['replicas'])
+        sys.exit(0)
+    if rest[:2] == ['get', 'svc,endpoints']:
+        print('svc/nginx-service 10.244.0.1,10.244.0.2')
+        sys.exit(0)
+    if rest[:2] in (['get', 'svc'], ['get', 'service']):
+        if not st['svc']:
+            sys.exit(1)
+        joined = ' '.join(rest)
+        if '.spec.ports[0].port' in joined:
+            print('80')
+        elif '.spec.selector.app' in joined:
+            print('nginx-app')
+        elif 'nodePort' in joined:
+            print('30080')
+        sys.exit(0)
+    if rest[:2] == ['get', 'endpoints']:
+        if not st['svc']:
+            sys.exit(1)
+        print('10.244.0.1 10.244.0.2')
+        sys.exit(0)
+    if rest[:2] == ['get', 'pods']:
+        print('\\n'.join(st['pods']))
+        sys.exit(0)
+sys.exit(1)
+""",
+            )
+            write_executable(
+                bin_dir / 'curl',
+                """#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if '-w' in args:
+    print('HTTP 200')
+else:
+    print('<html><title>Welcome to nginx!</title></html>')
+sys.exit(0)
+""",
+            )
+            env = os.environ.copy()
+            env['PATH'] = f"{bin_dir}:{env['PATH']}"
+            repl = {'/tmp/iteam-k8s': str(k8s_dir)}
+            for idx, task in enumerate(k8s_lab['tasks'], 1):
+                val_cmd = task['validation'][0]['command']
+                _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'K8s T{idx} passou antes da hora')
+                for cmd in extract_girus_copyable_commands(task):
+                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                    self.assertEqual(rc_s, 0, msg=f'K8s T{idx} comando falhou ({cmd}): {err_s}')
+                rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, 'ITEAM_OK')
+
+        # 3. iteam-observabilidade (shim stateful completo cobrindo T1..T2)
+        obs_lab = load_lab('iteam-observabilidade')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            obs_state = tmp_path / 'obs.json'
+            obs_state.write_text(
+                json.dumps({'exists': False, 'running': False, 'finished': '0001-01-01T00:00:00Z', 'logs': []}),
+                encoding='utf-8',
+            )
+            write_executable(
+                bin_dir / 'docker',
+                f"""#!/usr/bin/env python3
+import json, pathlib, sys
+sp = pathlib.Path({str(obs_state)!r})
+st = json.loads(sp.read_text())
+args = sys.argv[1:]
+if args[:1] == ['info']:
+    sys.exit(0)
+if args[:1] == ['rm']:
+    st['exists'] = False
+    st['running'] = False
+    st['logs'] = []
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:1] == ['run']:
+    st['exists'] = True
+    st['running'] = True
+    st['finished'] = '0001-01-01T00:00:00Z'
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:1] == ['stop']:
+    st['running'] = False
+    st['finished'] = '2026-12-08T12:00:00Z'
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:1] == ['start']:
+    st['running'] = True
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:1] == ['logs']:
+    print('\\n'.join(st['logs']))
+    sys.exit(0)
+if args[:1] in (['stats'], ['ps']):
+    print('iteam-obs')
+    sys.exit(0)
+if args[:1] == ['inspect']:
+    if not st['exists']:
+        sys.exit(1)
+    fmt = args[2]
+    if 'Running' in fmt:
+        print('true' if st['running'] else 'false')
+    elif 'FinishedAt' in fmt:
+        print(st['finished'])
+    sys.exit(0)
+sys.exit(1)
+""",
+            )
+            write_executable(
+                bin_dir / 'curl',
+                f"""#!/usr/bin/env python3
+import json, pathlib, sys
+sp = pathlib.Path({str(obs_state)!r})
+st = json.loads(sp.read_text())
+args = sys.argv[1:]
+url = next((a for a in args if a.startswith('http://')), '')
+if not st['running']:
+    sys.exit(7)
+if '/inexistente-iteam' in url:
+    st['logs'].append('127.0.0.1 - - "GET /inexistente-iteam HTTP/1.1" 404 153')
+    sp.write_text(json.dumps(st))
+    print('404')
+    sys.exit(0)
+st['logs'].append('127.0.0.1 - - "GET / HTTP/1.1" 200 615')
+sp.write_text(json.dumps(st))
+print('200')
+sys.exit(0)
+""",
+            )
+            env = os.environ.copy()
+            env['PATH'] = f"{bin_dir}:{env['PATH']}"
+            for idx, task in enumerate(obs_lab['tasks'], 1):
+                val_cmd = task['validation'][0]['command']
+                _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env)
+                self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'Obs T{idx} passou antes da hora')
+                for cmd in extract_girus_copyable_commands(task):
+                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env)
+                    self.assertEqual(rc_s, 0, msg=f'Obs T{idx} comando falhou ({cmd}): {err_s}')
+                rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env)
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, 'ITEAM_OK')
 
 
 if __name__ == '__main__':
