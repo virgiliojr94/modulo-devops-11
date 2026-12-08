@@ -14,7 +14,7 @@ Seis manifests `ConfigMap` (`app: girus-lab-template`, namespace `girus`), segui
 Os demais laboratórios oficiais da trilha (`docker-fundamentos`, `docker-fundamentos-redes`, `docker-volumes`, `docker-compose`, `kubernetes-fundamentos` e, opcionalmente, `terraform-fundamentos`) são reutilizados integralmente (`REUSE`) diretamente do catálogo embutido no cluster.
 
 ## Instalar no cluster local do Girus (professor ou aluno via `setup.sh`)
-Para alunos e preparação rápida, o script unificado [setup.sh](../setup.sh) na raiz do repositório automatiza de forma idempotente a criação/reutilização do cluster `kind-girus`, a importação dos seis `ConfigMap`s no contexto dedicado e a validação no backend.
+Para alunos e preparação rápida, o script unificado [setup.sh](../setup.sh) (referência de compatibilidade: **Girus CLI `v0.6.1`**, sem atualização automática de instalações existentes) automatiza de forma idempotente a criação (`--skip-port-forward`) ou reutilização do cluster `kind-girus`, a preservação do contexto original do `kubectl`, a importação dos seis `ConfigMap`s no contexto dedicado, a restauração do encaminhamento local em `127.0.0.1` e a verificação real da API, da interface web e dos laboratórios.
 
 No fluxo manual pelo host, após `girus create cluster`, confirme o contexto Kubernetes **do Girus** (`kind-girus`); nunca aplique em cluster de produção ou compartilhado.
 

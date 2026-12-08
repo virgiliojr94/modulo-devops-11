@@ -36,7 +36,7 @@ cd modulo-devops-11
 ./setup.sh
 ```
 
-O script [setup.sh](setup.sh) verifica sistema operacional, arquitetura e pré-requisitos, pede autorização antes de baixar o instalador oficial do Girus (se ainda não estiver instalado), reutiliza ou cria o cluster local dedicado (`kind-girus`) sem alterar clusters externos, importa os seis laboratórios do módulo e confirma que todos foram carregados. Para uso não interativo após conferir o instalador oficial, use `./setup.sh --yes`.
+O script [setup.sh](setup.sh) (referência de compatibilidade: **Girus CLI `v0.6.1`**, sem atualizar automaticamente instalações existentes) verifica sistema operacional, arquitetura e pré-requisitos, pede autorização antes de baixar o instalador oficial do Girus quando ausente, cria (`--skip-port-forward`) ou reutiliza o cluster local dedicado (`kind-girus`) preservando o contexto original do `kubectl`, importa os seis laboratórios do módulo, configura acesso local restrito a `127.0.0.1` (`http://127.0.0.1:8000` e `http://127.0.0.1:8080`) e só conclui após validar a API, a interface web e os seis laboratórios carregados. Para uso não interativo após conferir o instalador oficial, use `./setup.sh --yes`.
 
 ## Antes da primeira aula
 Execute o Quick Start acima (ou siga o passo a passo manual em [GIRUS.md](GIRUS.md)) no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios podem ser descartáveis: envie seu progresso para o GitHub antes de encerrar cada sessão.
