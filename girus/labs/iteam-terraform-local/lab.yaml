@@ -17,9 +17,16 @@ data:
     - name: Estado desejado
       description: Crie HCL válido sem provider externo.
       steps:
-      - Execute `terraform version`. Requer >= 1.4.
-      - 'Crie `/tmp/iteam-tf`, entre nele e escreva `main.tf` com `terraform { required_version = ">= 1.4.0" }` e um bloco `resource "terraform_data" "lab" { input = "iteam" }`.'
-      - Execute `terraform fmt`, `terraform init` e `terraform validate`.
+      - Confira a versão instalada do Terraform no terminal. Este laboratório utiliza o recurso nativo <code>terraform_data</code>, que exige Terraform versão 1.4 ou superior.
+      - '`terraform version`'
+      - Limpe qualquer diretório residual em <code>/tmp/iteam-tf</code>, crie o diretório de trabalho e grave o arquivo <code>/tmp/iteam-tf/main.tf</code> já formatado com o bloco <code>terraform</code> e o recurso local <code>terraform_data.lab</code>, exibindo o conteúdo criado ao final.
+      - '`rm -rf /tmp/iteam-tf && mkdir -p /tmp/iteam-tf && printf ''terraform {\n  required_version = ">= 1.4.0"\n}\n\nresource "terraform_data" "lab" {\n  input = "iteam"\n}\n'' > /tmp/iteam-tf/main.tf && cat /tmp/iteam-tf/main.tf`'
+      - Verifique se o arquivo <code>main.tf</code> segue a formatação canônica do Terraform sem modificá-lo. O resultado esperado é saída vazia com código de retorno <code>0</code>.
+      - '`cd /tmp/iteam-tf && terraform fmt -check`'
+      - Inicialize o diretório de trabalho <code>/tmp/iteam-tf</code> para criar os metadados internos do Terraform antes da validação.
+      - '`cd /tmp/iteam-tf && terraform init`'
+      - Valide a sintaxe e a consistência da configuração em <code>/tmp/iteam-tf/main.tf</code>. O resultado esperado é a mensagem <code>Success! The configuration is valid.</code>.
+      - '`cd /tmp/iteam-tf && terraform validate`'
       validation:
       - command: >-
           test -f /tmp/iteam-tf/main.tf
@@ -31,8 +38,15 @@ data:
     - name: Plan e apply
       description: Revise o plano, aplique e confirme ausência de drift.
       steps:
-      - Em `/tmp/iteam-tf`, execute `terraform plan -out=local.tfplan`, revise e aplique com `terraform apply local.tfplan`.
-      - Execute `terraform state list` e `terraform plan -detailed-exitcode` (código 0 sem mudança). Não envie state ou plano ao Git.
+      - Gere e salve o plano de execução em <code>local.tfplan</code> para revisar as mudanças previstas antes de aplicá-las. O resultado esperado deve indicar <code>1 to add</code> para o recurso <code>terraform_data.lab</code>.
+      - '`cd /tmp/iteam-tf && terraform plan -out=local.tfplan`'
+      - Aplique o plano salvo em <code>local.tfplan</code> para registrar o recurso local no arquivo de estado <code>terraform.tfstate</code>.
+      - '`cd /tmp/iteam-tf && terraform apply local.tfplan`'
+      - Liste os recursos registrados no arquivo de estado atual. O resultado esperado deve exibir apenas <code>terraform_data.lab</code>.
+      - '`cd /tmp/iteam-tf && terraform state list`'
+      - Execute uma nova verificação com código de saída detalhado para confirmar que não há divergência entre o código HCL e o estado salvo.
+      - '`cd /tmp/iteam-tf && terraform plan -detailed-exitcode`'
+      - "O código de retorno <code>0</code> com a mensagem <code>No changes</code> comprova ausência de **drift**. Regra de segurança importante: **nunca** envie <code>terraform.tfstate</code> nem <code>local.tfplan</code> para repositórios Git, pois esses arquivos pertencem apenas ao estado de execução."
       validation:
       - command: >-
           test -f /tmp/iteam-tf/terraform.tfstate
@@ -43,8 +57,15 @@ data:
     - name: Destroy
       description: Remova apenas o recurso local e confirme a transição para state vazio.
       steps:
-      - Execute `terraform destroy`, revise e confirme.
-      - Verifique que `terraform state list` não lista recursos e remova o plano temporário (`rm -f /tmp/iteam-tf/local.tfplan`). Registre evidência antes de encerrar.
+      - Remova o recurso local criado neste laboratório. Como o estado já foi revisado na tarefa anterior, o comando utiliza a flag <code>-auto-approve</code> para aplicar a destruição no ambiente de treino e avançar o serial do arquivo <code>terraform.tfstate</code>.
+      - '`cd /tmp/iteam-tf && terraform destroy -auto-approve`'
+      - Confirme que <code>terraform state list</code> retorna código <code>0</code> com saída vazia (nenhum recurso ativo) e remova o arquivo temporário <code>/tmp/iteam-tf/local.tfplan</code>, preservando o <code>terraform.tfstate</code> para a validação.
+      - '`cd /tmp/iteam-tf && terraform state list && rm -f /tmp/iteam-tf/local.tfplan`'
+      - Registre a evidência da saída vazia do state antes de clicar em **Validar Tarefa**.
+      tips:
+      - type: info
+        title: Modo interativo do terraform destroy
+        content: Em ambientes reais ou compartilhados, prefira executar `terraform destroy` sem `-auto-approve` para revisar a lista completa de recursos que serão removidos e confirmar manualmente digitando `yes`.
       validation:
       - command: >-
           test -f /tmp/iteam-tf/terraform.tfstate

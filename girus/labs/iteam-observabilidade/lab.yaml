@@ -17,9 +17,18 @@ data:
     - name: Sinais
       description: Observe a resposta HTTP, os logs e o consumo de recursos.
       steps:
-      - Confirme o daemon Docker com `docker info || inicia-docker` e execute `docker run -d --name iteam-obs -p 18080:80 nginx:alpine`. Use somente o container de treino.
-      - Execute `curl -s -o /dev/null -w "%{http_code}\n" http://localhost:18080/` (HTTP 200) e repita com `http://localhost:18080/inexistente-iteam` (HTTP 404).
-      - Execute `docker logs iteam-obs` e `docker stats --no-stream iteam-obs`. Identifique evento (log) e medição (métrica).
+      - Confirme que o daemon Docker está ativo no laboratório. Se necessário, o comando executará <code>inicia-docker</code> automaticamente.
+      - '`docker info >/dev/null 2>&1 || inicia-docker`'
+      - Remova qualquer container residual com o nome <code>iteam-obs</code> e suba um novo container Nginx expondo a porta local <code>18080</code>. Utilize somente este container de treino.
+      - '`docker rm -f iteam-obs 2>/dev/null; docker run -d --name iteam-obs -p 18080:80 nginx:alpine`'
+      - Faça uma requisição HTTP na rota raiz para confirmar que o servidor responde com status <code>HTTP 200</code>.
+      - '`curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost:18080/`'
+      - Faça uma requisição para a rota inexistente <code>/inexistente-iteam</code> para gerar um erro <code>HTTP 404</code> real nos registros de acesso.
+      - '`curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost:18080/inexistente-iteam`'
+      - Inspecione os logs do container <code>iteam-obs</code>. Os logs registram **eventos** discretos no tempo (neste caso, cada requisição <code>200</code> e <code>404</code> recebida).
+      - '`docker logs iteam-obs`'
+      - Inspecione o consumo instantâneo de CPU, memória e rede do container. Diferente dos logs (eventos pontuais), os valores apresentados aqui são **métricas** — medições numéricas de recursos ao longo do tempo.
+      - '`docker stats --no-stream iteam-obs`'
       validation:
       - command: >-
           running=$(docker inspect -f '{{.State.Running}}' iteam-obs)
@@ -34,10 +43,22 @@ data:
     - name: Incidente e recuperação
       description: Simule indisponibilidade real, diagnostique e restaure o serviço.
       steps:
-      - Pare `iteam-obs` com `docker stop iteam-obs`. Faça uma requisição a `http://localhost:18080/` e registre a falha de conexão.
-      - Use `docker ps -a` para diagnosticar o estado Exited. Execute `docker start iteam-obs`, aguarde a inicialização e valide HTTP 200.
-      - Registre sintoma, hipótese, correção e resultado. Traces são conceituais neste lab; não há rastreamento distribuído.
-      - Após validar esta tarefa, remova o container com `docker rm -f iteam-obs`.
+      - Pare o container <code>iteam-obs</code> para simular uma indisponibilidade real do serviço.
+      - '`docker stop iteam-obs`'
+      - Tente acessar a porta <code>18080</code> para observar a falha de conexão com o serviço fora do ar (o sufixo <code>|| true</code> evita erro fatal ao copiar).
+      - '`curl -sv http://localhost:18080/ || true`'
+      - Liste todos os containers filtrando por <code>iteam-obs</code> para diagnosticar o estado <code>Exited</code>.
+      - '`docker ps -a --filter name=iteam-obs`'
+      - Recupere o serviço iniciando novamente o container parado <code>iteam-obs</code>.
+      - '`docker start iteam-obs`'
+      - Confirme que a aplicação voltou a responder normalmente com status <code>HTTP 200</code> na rota raiz.
+      - '`curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost:18080/`'
+      - "Registre em suas anotações o **sintoma** (conexão recusada na porta <code>18080</code>), a **hipótese** (container parado), a **correção** (<code>docker start iteam-obs</code>) e o **resultado** (retorno <code>HTTP 200</code>). Nota conceitual: **traces** acompanham o trajeto de uma requisição entre múltiplos serviços; neste laboratório local não há rastreamento distribuído."
+      - "Clique em **Validar Tarefa** agora. **Não** remova o container <code>iteam-obs</code> antes da aprovação, pois o validador inspeciona o container em execução e seu histórico de parada. Somente após validar, utilize o comando da dica **Limpeza final após aprovação** abaixo."
+      tips:
+      - type: warning
+        title: Limpeza final após aprovação
+        content: "Execute o comando abaixo **somente após** clicar em Validar Tarefa e receber a aprovação desta etapa, caso contrário o validador falhará por não encontrar o container `iteam-obs`: `docker rm -f iteam-obs`"
       validation:
       - command: >-
           running=$(docker inspect -f '{{.State.Running}}' iteam-obs)

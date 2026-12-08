@@ -17,10 +17,20 @@ data:
     - name: Namespace e Deployment Nginx (2 réplicas)
       description: Identifique o cluster Kubernetes interno do laboratório, crie um namespace isolado e implante o Nginx com duas réplicas saudáveis.
       steps:
-      - 'Identifique o cluster interno antes de criar recursos: `kubectl config current-context` deve iniciar com `kind-`, `kubectl get nodes -o name` deve listar 1 nó `control-plane` e `kubectl get namespace girus` deve retornar `NotFound` (evita atuar no cluster do host).'
-      - Crie o diretório de evidências `mkdir -p /tmp/iteam-k8s` e o namespace isolado `kubectl create namespace iteam-k8s`.
-      - Crie o Deployment `nginx-app` com imagem `nginx:alpine`, 2 réplicas e label `app=nginx-app` (`kubectl -n iteam-k8s create deployment nginx-app --image=nginx:alpine --replicas=2`).
-      - Aguarde prontidão com `kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s` e registre o estado inicial com `kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.status.readyReplicas}' > /tmp/iteam-k8s/replicas-inicial.txt`.
+      - "**Identificação do cluster interno:** Antes de criar qualquer recurso, confirme que o contexto ativo pertence ao cluster interno do laboratório. O resultado esperado deve iniciar com <code>kind-</code>."
+      - '`kubectl config current-context`'
+      - Confirme que o cluster possui apenas 1 nó do tipo <code>control-plane</code>.
+      - '`kubectl get nodes -o name`'
+      - Verifique que o namespace <code>girus</code> não existe neste cluster interno (evitando atuar no cluster do host). O resultado esperado é uma mensagem de erro contendo <code>NotFound</code>; o sufixo <code>|| true</code> evita erro no terminal ao copiar.
+      - '`kubectl get namespace girus || true`'
+      - Limpe qualquer diretório residual em <code>/tmp/iteam-k8s</code>, crie o diretório de evidências e crie o namespace isolado <code>iteam-k8s</code>.
+      - '`rm -rf /tmp/iteam-k8s && mkdir -p /tmp/iteam-k8s && kubectl create namespace iteam-k8s`'
+      - Crie o Deployment <code>nginx-app</code> no namespace <code>iteam-k8s</code> com a imagem <code>nginx:alpine</code> e 2 réplicas. O Kubernetes atribuirá automaticamente a label <code>app=nginx-app</code>.
+      - '`kubectl -n iteam-k8s create deployment nginx-app --image=nginx:alpine --replicas=2`'
+      - Aguarde até que as 2 réplicas fiquem prontas (<code>successfully rolled out</code>).
+      - '`kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s`'
+      - Registre a contagem inicial de réplicas prontas no arquivo <code>/tmp/iteam-k8s/replicas-inicial.txt</code> e confira que o valor gravado é <code>2</code>.
+      - '`kubectl -n iteam-k8s get deployment nginx-app -o jsonpath=''{.status.readyReplicas}'' > /tmp/iteam-k8s/replicas-inicial.txt && cat /tmp/iteam-k8s/replicas-inicial.txt`'
       validation:
       - command: >-
           ctx=$(kubectl config current-context)
@@ -46,10 +56,12 @@ data:
     - name: Service e acesso HTTP
       description: Exponha o Deployment com um Service e valide resposta HTTP 200 real.
       steps:
-      - Exponha o Deployment na porta 80 com `kubectl -n iteam-k8s expose deployment nginx-app --name=nginx-service --port=80 --target-port=80 --type=NodePort`.
-      - Inspecione `kubectl -n iteam-k8s get svc,endpoints nginx-service` e confirme pelo menos 2 endpoints ativos.
-      - 'Obtenha IP e porta do nó: `NODE_IP=$(kubectl get nodes -o jsonpath=''{.items[0].status.addresses[?(@.type=="InternalIP")].address}'') && NODE_PORT=$(kubectl -n iteam-k8s get svc nginx-service -o jsonpath=''{.spec.ports[0].nodePort}'')`.'
-      - Valide o acesso HTTP com `curl -fsS -o /dev/null -w '%{http_code}\n' "http://${NODE_IP}:${NODE_PORT}/"` e observe o HTML do Nginx.
+      - Exponha o Deployment <code>nginx-app</code> na porta <code>80</code> usando o Service <code>nginx-service</code> do tipo <code>NodePort</code>.
+      - '`kubectl -n iteam-k8s expose deployment nginx-app --name=nginx-service --port=80 --target-port=80 --type=NodePort`'
+      - Inspecione o Service e os Endpoints criados e confirme que há pelo menos 2 endereços IP ativos vinculados aos Pods do Nginx.
+      - '`kubectl -n iteam-k8s get svc,endpoints nginx-service`'
+      - Obtenha o IP interno do nó (<code>NODE_IP</code>) e a porta exposta (<code>NODE_PORT</code>), teste o acesso HTTP confirmando status <code>HTTP 200</code> e verifique a tag de título do HTML retornado pelo Nginx.
+      - '`NODE_IP=$(kubectl get nodes -o jsonpath=''{.items[0].status.addresses[?(@.type=="InternalIP")].address}'') && NODE_PORT=$(kubectl -n iteam-k8s get svc nginx-service -o jsonpath=''{.spec.ports[0].nodePort}'') && echo "NODE_IP=$NODE_IP NODE_PORT=$NODE_PORT" && curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "http://${NODE_IP}:${NODE_PORT}/" && curl -fsS "http://${NODE_IP}:${NODE_PORT}/" | grep -i "<title>"`'
       validation:
       - command: >-
           svc_port=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.ports[0].port}')
@@ -71,10 +83,16 @@ data:
     - name: Scaling (2 para 4) e Self-healing
       description: Escale para 4 réplicas e comprove a recriação automática após excluir um Pod.
       steps:
-      - Escale o Deployment de 2 para 4 réplicas com `kubectl -n iteam-k8s scale deployment nginx-app --replicas=4 && kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s`.
-      - 'Registre os 4 Pods antes da falha simulada: `kubectl -n iteam-k8s get pods -l app=nginx-app -o jsonpath=''{range .items[*]}{.metadata.name}{"\n"}{end}'' | sed ''/^$/d'' | sort > /tmp/iteam-k8s/pods-antes.txt`.'
-      - 'Escolha um Pod para remover: `head -n 1 /tmp/iteam-k8s/pods-antes.txt > /tmp/iteam-k8s/pod-removido.txt`.'
-      - Exclua o Pod com `kubectl -n iteam-k8s delete pod "$(cat /tmp/iteam-k8s/pod-removido.txt)"` e aguarde o ReplicaSet recriar o substituto (`kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s && kubectl -n iteam-k8s get pods -l app=nginx-app`).
+      - Escale o Deployment <code>nginx-app</code> de 2 para 4 réplicas e aguarde até que todos os 4 Pods estejam prontos.
+      - '`kubectl -n iteam-k8s scale deployment nginx-app --replicas=4 && kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s`'
+      - Registre os nomes dos 4 Pods em execução no arquivo <code>/tmp/iteam-k8s/pods-antes.txt</code> antes de simular a falha.
+      - '`kubectl -n iteam-k8s get pods -l app=nginx-app -o jsonpath=''{range .items[*]}{.metadata.name}{"\n"}{end}'' | sed ''/^$/d'' | sort > /tmp/iteam-k8s/pods-antes.txt && cat /tmp/iteam-k8s/pods-antes.txt`'
+      - Escolha o primeiro Pod da lista e grave o nome dele em <code>/tmp/iteam-k8s/pod-removido.txt</code> para comprovar a substituição posteriormente.
+      - '`head -n 1 /tmp/iteam-k8s/pods-antes.txt > /tmp/iteam-k8s/pod-removido.txt && cat /tmp/iteam-k8s/pod-removido.txt`'
+      - Exclua o Pod selecionado para simular a queda de uma réplica.
+      - '`kubectl -n iteam-k8s delete pod "$(cat /tmp/iteam-k8s/pod-removido.txt)"`'
+      - Aguarde o ReplicaSet concluir a recriação e liste os Pods atuais. Você deverá observar 4 Pods em execução, com um novo Pod substituto no lugar do Pod removido (**self-healing**).
+      - '`kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s && kubectl -n iteam-k8s get pods -l app=nginx-app`'
       validation:
       - command: >-
           test -f /tmp/iteam-k8s/replicas-inicial.txt
@@ -101,10 +119,21 @@ data:
     - name: Limpeza completa
       description: Reconfirme o cluster interno do laboratório e remova todos os recursos isolados criados no namespace de treino.
       steps:
-      - 'Antes de excluir recursos, reconfirme o cluster interno: `kubectl config current-context` (`kind-*`), `kubectl get nodes -o name` (1 nó `control-plane`) e `kubectl get namespace girus` (`NotFound`).'
-      - Remova apenas o namespace de treino com `kubectl delete namespace iteam-k8s`.
-      - Confirme que `kubectl get namespace iteam-k8s` retorna `NotFound` e que nenhum recurso residual permaneceu no cluster.
-      - Após validar esta tarefa, remova os arquivos temporários locais com `rm -rf /tmp/iteam-k8s`.
+      - "**Reconfirmação do cluster interno:** Antes de remover recursos, confirme novamente que o contexto ativo inicia com <code>kind-</code>."
+      - '`kubectl config current-context`'
+      - Confirme que o cluster continua exibindo apenas 1 nó <code>control-plane</code>.
+      - '`kubectl get nodes -o name`'
+      - Confirme que o namespace <code>girus</code> não existe neste cluster (o retorno esperado é <code>NotFound</code>).
+      - '`kubectl get namespace girus || true`'
+      - Remova exclusivamente o namespace isolado de treino <code>iteam-k8s</code>, eliminando junto os recursos criados dentro dele.
+      - '`kubectl delete namespace iteam-k8s`'
+      - Confirme que o namespace <code>iteam-k8s</code> foi removido completamente. O resultado esperado é o erro <code>NotFound</code>, comprovando que nenhum recurso residual permaneceu no cluster (o sufixo <code>|| true</code> evita erro no terminal ao copiar).
+      - '`kubectl get namespace iteam-k8s || true`'
+      - "Clique em **Validar Tarefa** agora. **Não** remova <code>/tmp/iteam-k8s</code> antes da aprovação, pois o validador verifica o arquivo <code>/tmp/iteam-k8s/pod-removido.txt</code>. Somente após a validação passar, consulte a dica **Limpeza final após aprovação** abaixo para apagar os arquivos temporários locais."
+      tips:
+      - type: warning
+        title: Limpeza final após aprovação
+        content: "Execute o comando abaixo **somente após** clicar em Validar Tarefa e receber a aprovação desta etapa, caso contrário a validação falhará por ausência do arquivo `/tmp/iteam-k8s/pod-removido.txt`: `rm -rf /tmp/iteam-k8s`"
       validation:
       - command: >-
           ctx=$(kubectl config current-context)
