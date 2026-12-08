@@ -15,26 +15,38 @@ data:
     privileged: true
     tasks:
     - name: Sinais
-      description: Observe a resposta HTTP e os logs.
+      description: Observe a resposta HTTP, os logs e o consumo de recursos.
       steps:
-      - Execute `docker run -d --name iteam-obs -p 18080:80 nginx:alpine`. Use somente o container de treino.
-      - Execute `curl -s -o /dev/null -w "%{http_code}\n" http://localhost:18080/` e repita com `/inexistente-iteam`.
-      - Execute `docker logs iteam-obs` e `docker stats --no-stream iteam-obs`. Identifique evento e medição.
+      - Confirme o daemon Docker com `docker info || inicia-docker` e execute `docker run -d --name iteam-obs -p 18080:80 nginx:alpine`. Use somente o container de treino.
+      - Execute `curl -s -o /dev/null -w "%{http_code}\n" http://localhost:18080/` (HTTP 200) e repita com `http://localhost:18080/inexistente-iteam` (HTTP 404).
+      - Execute `docker logs iteam-obs` e `docker stats --no-stream iteam-obs`. Identifique evento (log) e medição (métrica).
       validation:
-      - command: docker logs iteam-obs 2>&1 | grep -q "GET /inexistente-iteam.*404" && curl -fsS http://localhost:18080/
-          >/dev/null && echo ITEAM_OK
+      - command: >-
+          running=$(docker inspect -f '{{.State.Running}}' iteam-obs)
+          && test "$running" = "true"
+          && logs=$(docker logs iteam-obs 2>&1)
+          && echo "$logs" | grep -q "GET /inexistente-iteam.* 404 "
+          && code=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:18080/)
+          && test "$code" = "200"
+          && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Gere um 404 e verifique o HTTP 200 da raiz.
+        errorMessage: Suba iteam-obs, gere um 404 em /inexistente-iteam e confirme HTTP 200 na raiz.
     - name: Incidente e recuperação
-      description: Simule indisponibilidade e restaure.
+      description: Simule indisponibilidade real, diagnostique e restaure o serviço.
       steps:
-      - Pare `iteam-obs` com `docker stop iteam-obs`. Faça a requisição e registre a falha.
-      - Use `docker ps -a` para diagnosticar. Execute `docker start iteam-obs`, aguarde inicialização e valide HTTP
-        200.
+      - Pare `iteam-obs` com `docker stop iteam-obs`. Faça uma requisição a `http://localhost:18080/` e registre a falha de conexão.
+      - Use `docker ps -a` para diagnosticar o estado Exited. Execute `docker start iteam-obs`, aguarde a inicialização e valide HTTP 200.
       - Registre sintoma, hipótese, correção e resultado. Traces são conceituais neste lab; não há rastreamento distribuído.
       - Após validar esta tarefa, remova o container com `docker rm -f iteam-obs`.
       validation:
-      - command: test "$(docker inspect -f "{{.State.Running}}" iteam-obs 2>/dev/null)" = true && curl -fsS http://localhost:18080/
-          >/dev/null && echo ITEAM_OK
+      - command: >-
+          running=$(docker inspect -f '{{.State.Running}}' iteam-obs)
+          && test "$running" = "true"
+          && finished=$(docker inspect -f '{{.State.FinishedAt}}' iteam-obs)
+          && test -n "$finished"
+          && ! echo "$finished" | grep -q '^0001-'
+          && code=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:18080/)
+          && test "$code" = "200"
+          && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Valide a recuperação antes de remover o container.
+        errorMessage: Pare o container (docker stop iteam-obs), recupere-o (docker start iteam-obs) e confirme HTTP 200 antes de removê-lo.

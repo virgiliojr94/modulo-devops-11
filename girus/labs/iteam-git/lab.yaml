@@ -20,19 +20,30 @@ data:
       - Confira `git --version`.
       - Execute `mkdir -p /tmp/iteam-git && cd /tmp/iteam-git && git init -b main`.
       - 'Configure identidade local fictícia: `git config user.name "Aluno Lab" && git config user.email aluno@example.invalid`.'
-      - Crie README.md com um título, adicione e faça o primeiro commit.
+      - Crie `README.md` com um título, adicione com `git add README.md` e faça o primeiro commit na branch `main`.
       validation:
-      - command: git -C /tmp/iteam-git rev-parse --verify HEAD >/dev/null 2>&1 && echo ITEAM_OK
+      - command: >-
+          git -C /tmp/iteam-git rev-parse --verify HEAD >/dev/null
+          && test "$(git -C /tmp/iteam-git rev-parse --abbrev-ref HEAD)" = "main"
+          && test -f /tmp/iteam-git/README.md
+          && git -C /tmp/iteam-git ls-files --error-unmatch README.md >/dev/null
+          && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Faça um commit no repositório de treino.
+        errorMessage: Crie /tmp/iteam-git na branch main, versionando README.md no primeiro commit.
     - name: Branch e merge
       description: Pratique integração sem repositório remoto.
       steps:
-      - Crie a branch `feature/documentacao`, acrescente uma linha ao README e faça commit.
-      - Volte à main e integre com `git merge --no-ff feature/documentacao`.
-      - Observe `git log --oneline --graph --all`. Explique a diferença entre merge local e PR.
+      - Crie a branch `feature/documentacao`, acrescente uma linha ao `README.md` e faça commit.
+      - Volte à `main` e integre com `git merge --no-ff feature/documentacao`.
+      - Observe `git log --oneline --graph --all` e mantenha a branch `feature/documentacao` até concluir a validação. Explique a diferença entre merge local e PR.
       validation:
-      - command: git -C /tmp/iteam-git merge-base --is-ancestor feature/documentacao main && git -C /tmp/iteam-git rev-list
-          --merges main | grep -q . && echo ITEAM_OK
+      - command: >-
+          git -C /tmp/iteam-git rev-parse --verify refs/heads/feature/documentacao >/dev/null
+          && git -C /tmp/iteam-git rev-parse --verify refs/heads/main >/dev/null
+          && git -C /tmp/iteam-git merge-base --is-ancestor feature/documentacao main
+          && merges=$(git -C /tmp/iteam-git rev-list --merges main)
+          && test -n "$merges"
+          && git -C /tmp/iteam-git log --merges -n 1 --pretty=%P main | awk '{exit (NF>=2 ? 0 : 1)}'
+          && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Integre a branch por um merge commit.
+        errorMessage: Integre feature/documentacao em main por meio de um merge commit (--no-ff).

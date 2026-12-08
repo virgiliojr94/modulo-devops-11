@@ -12,37 +12,44 @@ data:
     description: Ciclo de vida do recurso terraform_data (Terraform >= 1.4). Não provisiona VM real.
     duration: 35m
     image: linuxtips/girus-devops:0.1
-    privileged: true
+    privileged: false
     tasks:
     - name: Estado desejado
-      description: Crie HCL sem provider externo.
+      description: Crie HCL válido sem provider externo.
       steps:
       - Execute `terraform version`. Requer >= 1.4.
-      - 'Crie `/tmp/iteam-tf`, entre nele e escreva main.tf: `terraform { required_version = ">= 1.4.0" }` e um bloco
-        `resource "terraform_data" "lab" { input = "iteam" }`.'
-      - Execute `terraform fmt`, `terraform init`, `terraform validate`.
+      - 'Crie `/tmp/iteam-tf`, entre nele e escreva `main.tf` com `terraform { required_version = ">= 1.4.0" }` e um bloco `resource "terraform_data" "lab" { input = "iteam" }`.'
+      - Execute `terraform fmt`, `terraform init` e `terraform validate`.
       validation:
-      - command: cd /tmp/iteam-tf && terraform validate -no-color >/dev/null && echo ITEAM_OK
-        expectedOutput: ITEAM_OK
-        errorMessage: Crie HCL válido e inicialize.
-    - name: Plan e apply
-      description: Revise o plano e verifique o state.
-      steps:
-      - Em `/tmp/iteam-tf`, execute `terraform plan -out=local.tfplan`, revise e aplique com `terraform apply local.tfplan`.
-      - Execute `terraform state list` e `terraform plan -detailed-exitcode` (código 0 sem mudança). Não envie state
-        ou plano ao Git.
-      validation:
-      - command: cd /tmp/iteam-tf && terraform state list | grep -qx terraform_data.lab && terraform plan -detailed-exitcode
-          -no-color >/dev/null && echo ITEAM_OK
-        expectedOutput: ITEAM_OK
-        errorMessage: Aplique o plano e confirme que não há drift.
-    - name: Destroy
-      description: Remova apenas o recurso local.
-      steps:
-      - Execute `terraform destroy`, revise e confirme.
-      - Verifique que `terraform state list` não lista recursos. Registre evidência antes de encerrar.
-      validation:
-      - command: cd /tmp/iteam-tf && terraform state list >/tmp/iteam-tf/state-list.txt && test ! -s /tmp/iteam-tf/state-list.txt
+      - command: >-
+          test -f /tmp/iteam-tf/main.tf
+          && grep -q "terraform_data" /tmp/iteam-tf/main.tf
+          && (cd /tmp/iteam-tf && terraform fmt -check -no-color >/dev/null && terraform validate -no-color >/dev/null)
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Destrua o recurso local e verifique o estado vazio.
+        errorMessage: Crie main.tf com terraform_data formatado (terraform fmt) e validado (terraform validate).
+    - name: Plan e apply
+      description: Revise o plano, aplique e confirme ausência de drift.
+      steps:
+      - Em `/tmp/iteam-tf`, execute `terraform plan -out=local.tfplan`, revise e aplique com `terraform apply local.tfplan`.
+      - Execute `terraform state list` e `terraform plan -detailed-exitcode` (código 0 sem mudança). Não envie state ou plano ao Git.
+      validation:
+      - command: >-
+          test -f /tmp/iteam-tf/terraform.tfstate
+          && (cd /tmp/iteam-tf && out=$(terraform state list) && echo "$out" | grep -qx "terraform_data.lab" && terraform plan -detailed-exitcode -no-color >/dev/null)
+          && echo ITEAM_OK
+        expectedOutput: ITEAM_OK
+        errorMessage: Aplique o plano em /tmp/iteam-tf, confirme terraform_data.lab no state e garanta ausência de drift.
+    - name: Destroy
+      description: Remova apenas o recurso local e confirme a transição para state vazio.
+      steps:
+      - Execute `terraform destroy`, revise e confirme.
+      - Verifique que `terraform state list` não lista recursos e remova o plano temporário (`rm -f /tmp/iteam-tf/local.tfplan`). Registre evidência antes de encerrar.
+      validation:
+      - command: >-
+          test -f /tmp/iteam-tf/terraform.tfstate
+          && grep -qE '"serial":[[:space:]]*([2-9]|[1-9][0-9]+)' /tmp/iteam-tf/terraform.tfstate
+          && (cd /tmp/iteam-tf && out=$(terraform state list) && test -z "$out")
+          && echo ITEAM_OK
+        expectedOutput: ITEAM_OK
+        errorMessage: Execute terraform destroy após o apply e confirme o state vazio sem arquivos residuais.

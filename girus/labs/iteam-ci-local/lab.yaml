@@ -15,29 +15,37 @@ data:
     privileged: true
     tasks:
     - name: Build e testes
-      description: Utilize o Node no próprio lab ou em container.
+      description: Utilize o Node no próprio lab ou via container node:22-alpine.
       steps:
-      - Verifique `docker info` e `node --version`. Se não houver Node local, execute `docker run --rm node:22-alpine
-        node --version`.
-      - Clone o starter do curso publicado ou copie-o para `/tmp/iteam-ci`. Não use credenciais para clone público.
-      - No diretório do starter, execute `npm ci && npm test && npm run build`; caso não exista Node no lab, use `docker
-        run --rm -v "$PWD:/app" -w /app node:22-alpine sh -c "npm ci && npm test && npm run build"`.
-      - Verifique que existe `dist/index.html`. Se o bind mount não funcionar, peça ao professor o método homologado
-        de transferência de arquivos.
+      - Verifique `node --version` e `docker info || inicia-docker`. A imagem `linuxtips/girus-devops:0.1` não traz Node pré-instalado; quando ausente, utilize `docker run --rm node:22-alpine node --version`.
+      - Clone o repositório publicado do curso e copie `starter/.` para `/tmp/iteam-ci`. Não use credenciais para clone público.
+      - Em `/tmp/iteam-ci`, execute `npm ci && npm test && npm run build`; sem Node local, execute `docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine sh -c "npm ci && npm test && npm run build"`.
+      - Verifique que existe `/tmp/iteam-ci/dist/index.html`. Se o bind mount não refletir os arquivos do pod, siga o procedimento homologado pelo professor.
       validation:
-      - command: test -f /tmp/iteam-ci/dist/index.html && grep -q "Painel de Status" /tmp/iteam-ci/dist/index.html &&
-          echo ITEAM_OK
+      - command: >-
+          test -f /tmp/iteam-ci/package.json
+          && test -f /tmp/iteam-ci/dist/index.html
+          && grep -q "Painel de Status" /tmp/iteam-ci/dist/index.html
+          && (if command -v node >/dev/null; then (cd /tmp/iteam-ci && npm test >/dev/null); else docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine npm test >/dev/null; fi)
+          && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Copie o starter para /tmp/iteam-ci e conclua o build.
+        errorMessage: Copie o starter para /tmp/iteam-ci, conclua o build em dist/index.html e confirme npm test passando.
     - name: Falha controlada
-      description: Mostre que testes são um gate, depois restaure.
+      description: Comprove que os testes atuam como gate de qualidade e depois restaure a implementação.
       steps:
-      - No treino descartável, faça uma cópia de `src/status.js`; altere availability para retornar 0 sempre. Execute
-        npm test e veja a falha.
-      - Restaure o arquivo original e execute novamente. No seu repositório, a falha e o sucesso precisam ser comprovados
-        por runs reais do GitHub Actions.
-      - Limpe apenas os artefatos do treino quando não precisar mais deles.
+      - 'Faça backup de `src/status.js` (ex.: `cp /tmp/iteam-ci/src/status.js /tmp/iteam-ci-status.bak`) e altere `availability` para retornar `0` sempre.'
+      - 'Execute os testes registrando saída e código de retorno da falha: `(cd /tmp/iteam-ci && npm test) > /tmp/iteam-ci/ci-falha.log 2>&1; echo $? > /tmp/iteam-ci/ci-falha.rc` (ou via container `docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine npm test > /tmp/iteam-ci/ci-falha.log 2>&1; echo $? > /tmp/iteam-ci/ci-falha.rc`).'
+      - Restaure `src/status.js` a partir do backup e execute `npm test` novamente confirmando retorno `0`. No seu repositório GitHub, a falha e o sucesso precisam ser comprovados por runs reais do GitHub Actions.
       validation:
-      - command: test -f /tmp/iteam-ci/src/status.js && grep -q "Math.round" /tmp/iteam-ci/src/status.js && echo ITEAM_OK
+      - command: >-
+          test -f /tmp/iteam-ci/ci-falha.log
+          && test -f /tmp/iteam-ci/ci-falha.rc
+          && rc=$(tr -d ' \r\n' < /tmp/iteam-ci/ci-falha.rc)
+          && case "$rc" in ''|*[!0-9]*|0) exit 1 ;; esac
+          && grep -qE "not ok|fail [1-9]" /tmp/iteam-ci/ci-falha.log
+          && test -f /tmp/iteam-ci/src/status.js
+          && grep -q "Math.round" /tmp/iteam-ci/src/status.js
+          && (if command -v node >/dev/null; then (cd /tmp/iteam-ci && npm test >/dev/null); else docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine npm test >/dev/null; fi)
+          && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Restaure a implementação original; professor verifica a saída dos testes.
+        errorMessage: Registre a falha controlada em /tmp/iteam-ci/ci-falha.log e ci-falha.rc (exit != 0), restaure src/status.js e confirme npm test passando.
