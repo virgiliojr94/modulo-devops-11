@@ -1,0 +1,109 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iteam-kubernetes-lab
+  namespace: girus
+  labels:
+    app: girus-lab-template
+data:
+  lab.yaml: |
+    name: iteam-kubernetes
+    title: "ITEAM — Kubernetes: Deployment, Service, Scaling e Self-healing"
+    description: "Extensão mínima do laboratório oficial kubernetes-deployment cobrindo Deployment Nginx, Service, acesso HTTP, scaling (2 para 4), self-healing e limpeza."
+    duration: 45m
+    image: linuxtips/girus-kind-single-node:0.1
+    privileged: true
+    tasks:
+    - name: Namespace e Deployment Nginx (2 réplicas)
+      description: Crie um namespace isolado e implante o Nginx com duas réplicas saudáveis.
+      steps:
+      - Confirme o cluster com `kubectl get nodes` e crie o diretório de evidências `mkdir -p /tmp/iteam-k8s`.
+      - Crie o namespace isolado `kubectl create namespace iteam-k8s`.
+      - Crie o Deployment `nginx-app` com imagem `nginx:alpine`, 2 réplicas e label `app=nginx-app` (`kubectl -n iteam-k8s create deployment nginx-app --image=nginx:alpine --replicas=2`).
+      - Aguarde prontidão com `kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s` e registre o estado inicial com `kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.status.readyReplicas}' > /tmp/iteam-k8s/replicas-inicial.txt`.
+      validation:
+      - command: >-
+          kubectl get namespace iteam-k8s >/dev/null
+          && img=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.template.spec.containers[0].image}')
+          && test "$img" = "nginx:alpine"
+          && sel=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.selector.matchLabels.app}')
+          && test "$sel" = "nginx-app"
+          && spec_rep=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.replicas}')
+          && ready_rep=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.status.readyReplicas}')
+          && test "$spec_rep" = "2"
+          && test "$ready_rep" = "2"
+          && test -f /tmp/iteam-k8s/replicas-inicial.txt
+          && test "$(tr -d ' \r\n' < /tmp/iteam-k8s/replicas-inicial.txt)" = "2"
+          && echo ITEAM_OK
+        expectedOutput: ITEAM_OK
+        errorMessage: Crie o namespace iteam-k8s, o Deployment nginx-app (nginx:alpine, 2/2 Ready) e registre /tmp/iteam-k8s/replicas-inicial.txt.
+    - name: Service e acesso HTTP
+      description: Exponha o Deployment com um Service e valide resposta HTTP 200 real.
+      steps:
+      - Exponha o Deployment na porta 80 com `kubectl -n iteam-k8s expose deployment nginx-app --name=nginx-service --port=80 --target-port=80 --type=NodePort`.
+      - Inspecione `kubectl -n iteam-k8s get svc,endpoints nginx-service` e confirme pelo menos 2 endpoints ativos.
+      - 'Obtenha IP e porta do nó: `NODE_IP=$(kubectl get nodes -o jsonpath=''{.items[0].status.addresses[?(@.type=="InternalIP")].address}'') && NODE_PORT=$(kubectl -n iteam-k8s get svc nginx-service -o jsonpath=''{.spec.ports[0].nodePort}'')`.'
+      - Valide o acesso HTTP com `curl -fsS -o /dev/null -w '%{http_code}\n' "http://${NODE_IP}:${NODE_PORT}/"` e observe o HTML do Nginx.
+      validation:
+      - command: >-
+          svc_port=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.ports[0].port}')
+          && svc_sel=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.selector.app}')
+          && node_port=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.ports[0].nodePort}')
+          && node_ip=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+          && ep_ips=$(kubectl -n iteam-k8s get endpoints nginx-service -o jsonpath='{.subsets[0].addresses[*].ip}')
+          && ep_count=$(echo "$ep_ips" | wc -w | tr -d ' ')
+          && test "$svc_port" = "80"
+          && test "$svc_sel" = "nginx-app"
+          && test -n "$node_port"
+          && test -n "$node_ip"
+          && test "$ep_count" -ge 2
+          && body=$(curl -fsS "http://${node_ip}:${node_port}/")
+          && echo "$body" | grep -qi "nginx"
+          && echo ITEAM_OK
+        expectedOutput: ITEAM_OK
+        errorMessage: Exponha nginx-app via Service nginx-service (porta 80, NodePort), verifique endpoints ativos e valide HTTP 200.
+    - name: Scaling (2 para 4) e Self-healing
+      description: Escale para 4 réplicas e comprove a recriação automática após excluir um Pod.
+      steps:
+      - Escale o Deployment de 2 para 4 réplicas com `kubectl -n iteam-k8s scale deployment nginx-app --replicas=4 && kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s`.
+      - 'Registre os 4 Pods antes da falha simulada: `kubectl -n iteam-k8s get pods -l app=nginx-app -o jsonpath=''{range .items[*]}{.metadata.name}{"\n"}{end}'' | sed ''/^$/d'' | sort > /tmp/iteam-k8s/pods-antes.txt`.'
+      - 'Escolha um Pod para remover: `head -n 1 /tmp/iteam-k8s/pods-antes.txt > /tmp/iteam-k8s/pod-removido.txt`.'
+      - Exclua o Pod com `kubectl -n iteam-k8s delete pod "$(cat /tmp/iteam-k8s/pod-removido.txt)"` e aguarde o ReplicaSet recriar o substituto (`kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s && kubectl -n iteam-k8s get pods -l app=nginx-app`).
+      validation:
+      - command: >-
+          test -f /tmp/iteam-k8s/replicas-inicial.txt
+          && test "$(tr -d ' \r\n' < /tmp/iteam-k8s/replicas-inicial.txt)" = "2"
+          && test -f /tmp/iteam-k8s/pods-antes.txt
+          && test -f /tmp/iteam-k8s/pod-removido.txt
+          && before_count=$(grep -c '^nginx-app-' /tmp/iteam-k8s/pods-antes.txt)
+          && test "$before_count" = "4"
+          && old_pod=$(tr -d ' \r\n' < /tmp/iteam-k8s/pod-removido.txt)
+          && grep -qx "$old_pod" /tmp/iteam-k8s/pods-antes.txt
+          && spec_rep=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.replicas}')
+          && ready_rep=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.status.readyReplicas}')
+          && test "$spec_rep" = "4"
+          && test "$ready_rep" = "4"
+          && live_pods=$(kubectl -n iteam-k8s get pods -l app=nginx-app --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sed '/^$/d' | sort)
+          && live_count=$(echo "$live_pods" | wc -l | tr -d ' ')
+          && test "$live_count" = "4"
+          && ! echo "$live_pods" | grep -qx "$old_pod"
+          && new_pod=$(echo "$live_pods" | grep -vxFf /tmp/iteam-k8s/pods-antes.txt | head -n 1)
+          && test -n "$new_pod"
+          && echo ITEAM_OK
+        expectedOutput: ITEAM_OK
+        errorMessage: Comprove a transição de 2 para 4 réplicas, registre pods-antes.txt e pod-removido.txt, delete o Pod e aguarde o novo Pod substituto ficar Running.
+    - name: Limpeza completa
+      description: Remova todos os recursos isolados criados no namespace de laboratório.
+      steps:
+      - Remova o namespace com `kubectl delete namespace iteam-k8s`.
+      - Confirme que `kubectl get namespace iteam-k8s` retorna `NotFound` e que nenhum recurso residual permaneceu no cluster.
+      - Após validar esta tarefa, remova os arquivos temporários locais com `rm -rf /tmp/iteam-k8s`.
+      validation:
+      - command: >-
+          test -f /tmp/iteam-k8s/pod-removido.txt
+          && test -s /tmp/iteam-k8s/pod-removido.txt
+          && kubectl get namespaces >/dev/null
+          && { out=$(kubectl get namespace iteam-k8s 2>&1); rc=$?; test "$rc" -ne 0 && echo "$out" | grep -qi "not found"; }
+          && echo ITEAM_OK
+        expectedOutput: ITEAM_OK
+        errorMessage: Conclua a prática anterior e remova o namespace iteam-k8s (kubectl delete namespace iteam-k8s) mantendo o cluster acessível.
