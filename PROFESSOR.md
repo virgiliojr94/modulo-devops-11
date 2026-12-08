@@ -1,14 +1,14 @@
 # Guia do professor
 
 ## Pré-aula — obrigatório
-1. Confirme carga horária (32h propostas), datas, dupla/individual e roteiro completo da Aula 07 (teoria + prática de Kubernetes). Integre os slides quando estiverem prontos. Revise a rubrica (10,0 pontos) antes de entregar aos alunos.
+1. Confirme carga horária (32h propostas), datas, dupla/individual e condução definitiva da Aula 07 (70 min teoria, 10 min preparação e 160 min prática de Kubernetes). Revise a rubrica (10,0 pontos) antes de entregar aos alunos.
 2. Execute localmente a validação estática (`python3 scripts/validate_course.py`) e os testes de regressão dos validadores (`python3 scripts/test_validators.py`).
 3. Em máquina representativa com Girus instalado, anote versão do CLI (`girus version`), teste os laboratórios oficiais reutilizados e aplique os seis manifests de `girus/labs/` via `for f in girus/labs/*/lab.yaml; do girus create lab -f "$f"; done` (ou `kubectl apply -f girus/labs/ -R` + `kubectl rollout restart deployment/girus-backend -n girus`). Confirme Git, Docker/Compose (`docker info || inicia-docker`), Terraform >= 1.4, `curl`, `kubectl` e container `node:22-alpine` com bind mount funcional. Pré-carregue imagens conforme necessário (`amd64` nas imagens `linuxtips/girus-*`).
 4. Inicie cada laboratório, execute todos os passos, valide comportamento negativo e positivo e registre evidências reais em [SMOKE-TEST.md](modelos/SMOKE-TEST.md). **Não altere o status de `BLOCKED` para aprovado sem execução real.**
 5. Crie um repositório descartável de teste e percorra a entrega: PR vermelho/verde, Pages acessível, Terraform local, Compose com Redis AOF, prática Kubernetes e diagnóstico. Verifique quotas e política institucional de visibilidade. Não faça demonstração em conta ou infraestrutura de produção.
 
 ## Condução sugerida
-Aulas 1–6: 60 min teoria, 150 min laboratório/atividade, 30 min revisão (4h cada). Aula 7 (definitiva): 120 min teoria, 120 min prática guiada no Girus (`kubernetes-fundamentos` + `iteam-kubernetes`) e registro M7 (4h). Aula 8: 60 min teoria, 120 min prática/demonstração, 60 min avaliação e revisão (4h). Total: **32h** (10h teoria e 22h prática/revisão); ajuste conforme ritmo e calendário. Sem internet, GitHub real não pode ser substituído por simulação avaliada como deploy.
+Aulas 1–6: 60 min teoria, 150 min laboratório/atividade, 30 min revisão (4h cada). Aula 7 (definitiva): 70 min teoria, 10 min preparação e identificação do cluster interno, 160 min prática guiada no Girus (`kubernetes-fundamentos` + `iteam-kubernetes`) e registro M7 (4h). Aula 8: 60 min teoria, 120 min prática/demonstração, 60 min avaliação e revisão (4h). Total: **32h** (oito aulas de 4h); ajuste conforme ritmo e calendário. Sem internet, GitHub real não pode ser substituído por simulação avaliada como deploy.
 
 ## Avaliação
 Confira o diff, histórico e runs pelo GitHub; peça reprodução de pelo menos um marco e valide o entendimento. A nota é por subcritério da rubrica, não por quantidade de commits. Não exija publicação de dados pessoais. Para material público, não copie PPTX ou conteúdo institucional sem permissão.

@@ -1,6 +1,6 @@
 # Fontes e decisões de fidelidade
 
-A trilha foi elaborada a partir do texto extraído das sete apresentações enviadas pelo professor, não apenas dos nomes. As aulas 01–06 e 08 possuem o link para o respectivo PPTX. A Aula 07 segue o conteúdo definitivo de teoria e prática de Kubernetes (slides em preparação). As apresentações não foram modificadas nem copiadas para o repositório.
+A trilha foi elaborada a partir do conteúdo das apresentações do professor. As aulas 01–06 e 08 possuem o link para o respectivo PPTX e a Aula 07 segue a apresentação definitiva de teoria e prática de Kubernetes (70 min teoria, 10 min preparação e 160 min prática). As apresentações não foram modificadas nem copiadas para o repositório.
 
 | Fonte | Decisão |
 |---|---|
@@ -20,7 +20,7 @@ Exemplos de referência: [mapa React](https://github.com/virgiliojr94/iteam-reac
 - Catálogo padrão referenciado pela CLI: [badtuxx/girus-labs](https://github.com/badtuxx/girus-labs).
 - A URL `https://github.com/linuxtips/girus` retornou HTTP 404 em 08/12/2026 e foi removida de [GIRUS.md](GIRUS.md).
 - O laboratório oficial embutido `lab_35_terraform_fundamentos.yaml` utiliza `linuxtips/girus-localstack:0.1` (emulação AWS local, sem conta cloud real), diferindo da cópia obsoleta em `girus-cli/labs/terraform_fundamentos/lab.yaml`. Ainda assim, `iteam-terraform-local` permanece como laboratório principal por cobrir `destroy` e `plan -detailed-exitcode` sem provider externo.
-- Proveniência e licença: `girus/labs/linux-comandos-basicos/lab.yaml` é um patch mínimo de 1 linha (linha 212, aspas em `'dorme'`) sobre `internal/templates/manifests/lab_11_linux_comandos-basicos.yaml` de `badtuxx/girus-cli` (licença GPL-3.0). `girus/labs/iteam-kubernetes/lab.yaml` é uma extensão didática inspirada em `lab_42_kubernetes_deployment.yaml` para cobrir HTTP, scaling 2→4, self-healing e limpeza.
+- Proveniência e conformidade de licenciamento (GPL-3.0): `girus/labs/linux-comandos-basicos/lab.yaml` é uma redistribuição modificada (patch mínimo de 1 linha na linha 212, aspas em `'dorme'`) de `internal/templates/manifests/lab_11_linux_comandos-basicos.yaml` do projeto `badtuxx/girus-cli` (licença GNU GPL-3.0). Em conformidade com as seções 4 e 5 da GPL-3.0, o arquivo inclui cabeçalho destacado com autoria upstream, aviso de modificação, data (`2026-12-08`) e ausência de garantias, acompanhado da cópia integral da licença em [girus/labs/linux-comandos-basicos/LICENSE](girus/labs/linux-comandos-basicos/LICENSE), mantido como obra separada em agregação com o restante do material didático. `girus/labs/iteam-kubernetes/lab.yaml` é um laboratório original inspirado no escopo didático de `kubernetes-deployment`.
 
 ## Decisões de engenharia e homologação
 Proposta atualizada: **32h** distribuídas em oito aulas de 4h; rubrica total de **10,0 pontos**; aplicação independente sem framework com Node 22; Terraform local sem cloud (`privileged: false`); Aula 07 definitiva (teoria + prática no Girus, sem deploy obrigatório do Painel de Status em cluster). Os manifests e validadores foram testados estaticamente e por testes de regressão automatizados; **a homologação funcional em runtime no Girus permanece `BLOCKED`** até execução real em ambiente com Girus/Docker/Kind/kubectl instalados.

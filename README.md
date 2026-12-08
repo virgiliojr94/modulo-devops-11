@@ -25,7 +25,7 @@ Proposta de 32 horas para oito aulas; a carga horária oficial será confirmada 
 | [08](aula-08/README.md) | Observabilidade, projeto e carreira | 4 | `iteam-observabilidade`, diagnóstico e demonstração final |
 | **Total** | | **32** | |
 
-A Aula 07 é definitiva, com bloco teórico e prática guiada de Kubernetes no Girus; a apresentação ainda será concluída. O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério arquitetural de quando não adotar orquestração.
+A Aula 07 é definitiva, com 70 minutos de teoria, 10 minutos de preparação e 160 minutos de prática guiada de Kubernetes no Girus. O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério arquitetural de quando não adotar orquestração.
 
 ## Antes da primeira aula
 Leia [GIRUS.md](GIRUS.md), instale o ambiente no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios podem ser descartáveis: envie seu progresso para o GitHub antes de encerrar cada sessão.
