@@ -9,21 +9,27 @@ data:
   lab.yaml: |
     name: iteam-kubernetes
     title: "ITEAM — Kubernetes: Deployment, Service, Scaling e Self-healing"
-    description: "Extensão mínima do laboratório oficial kubernetes-deployment cobrindo Deployment Nginx, Service, acesso HTTP, scaling (2 para 4), self-healing e limpeza."
+    description: "Extensão mínima do laboratório oficial kubernetes-deployment cobrindo identificação do cluster interno, Deployment Nginx, Service, acesso HTTP, scaling (2 para 4), self-healing e limpeza."
     duration: 45m
     image: linuxtips/girus-kind-single-node:0.1
     privileged: true
     tasks:
     - name: Namespace e Deployment Nginx (2 réplicas)
-      description: Crie um namespace isolado e implante o Nginx com duas réplicas saudáveis.
+      description: Identifique o cluster Kubernetes interno do laboratório, crie um namespace isolado e implante o Nginx com duas réplicas saudáveis.
       steps:
-      - Confirme o cluster com `kubectl get nodes` e crie o diretório de evidências `mkdir -p /tmp/iteam-k8s`.
-      - Crie o namespace isolado `kubectl create namespace iteam-k8s`.
+      - 'Identifique o cluster interno antes de criar recursos: `kubectl config current-context` deve iniciar com `kind-`, `kubectl get nodes -o name` deve listar 1 nó `control-plane` e `kubectl get namespace girus` deve retornar `NotFound` (evita atuar no cluster do host).'
+      - Crie o diretório de evidências `mkdir -p /tmp/iteam-k8s` e o namespace isolado `kubectl create namespace iteam-k8s`.
       - Crie o Deployment `nginx-app` com imagem `nginx:alpine`, 2 réplicas e label `app=nginx-app` (`kubectl -n iteam-k8s create deployment nginx-app --image=nginx:alpine --replicas=2`).
       - Aguarde prontidão com `kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s` e registre o estado inicial com `kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.status.readyReplicas}' > /tmp/iteam-k8s/replicas-inicial.txt`.
       validation:
       - command: >-
-          kubectl get namespace iteam-k8s >/dev/null
+          ctx=$(kubectl config current-context)
+          && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+          && nodes=$(kubectl get nodes -o name)
+          && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+          && echo "$nodes" | grep -q "control-plane"
+          && { girus_ns=$(kubectl get namespace girus 2>&1); rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+          && kubectl get namespace iteam-k8s >/dev/null
           && img=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.template.spec.containers[0].image}')
           && test "$img" = "nginx:alpine"
           && sel=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.selector.matchLabels.app}')
@@ -36,7 +42,7 @@ data:
           && test "$(tr -d ' \r\n' < /tmp/iteam-k8s/replicas-inicial.txt)" = "2"
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Crie o namespace iteam-k8s, o Deployment nginx-app (nginx:alpine, 2/2 Ready) e registre /tmp/iteam-k8s/replicas-inicial.txt.
+        errorMessage: Confirme o cluster interno do lab (kind-*, 1 nó control-plane, sem ns girus), crie iteam-k8s, nginx-app (2/2 Ready) e /tmp/iteam-k8s/replicas-inicial.txt.
     - name: Service e acesso HTTP
       description: Exponha o Deployment com um Service e valide resposta HTTP 200 real.
       steps:
@@ -93,17 +99,24 @@ data:
         expectedOutput: ITEAM_OK
         errorMessage: Comprove a transição de 2 para 4 réplicas, registre pods-antes.txt e pod-removido.txt, delete o Pod e aguarde o novo Pod substituto ficar Running.
     - name: Limpeza completa
-      description: Remova todos os recursos isolados criados no namespace de laboratório.
+      description: Reconfirme o cluster interno do laboratório e remova todos os recursos isolados criados no namespace de treino.
       steps:
-      - Remova o namespace com `kubectl delete namespace iteam-k8s`.
+      - 'Antes de excluir recursos, reconfirme o cluster interno: `kubectl config current-context` (`kind-*`), `kubectl get nodes -o name` (1 nó `control-plane`) e `kubectl get namespace girus` (`NotFound`).'
+      - Remova apenas o namespace de treino com `kubectl delete namespace iteam-k8s`.
       - Confirme que `kubectl get namespace iteam-k8s` retorna `NotFound` e que nenhum recurso residual permaneceu no cluster.
       - Após validar esta tarefa, remova os arquivos temporários locais com `rm -rf /tmp/iteam-k8s`.
       validation:
       - command: >-
-          test -f /tmp/iteam-k8s/pod-removido.txt
+          ctx=$(kubectl config current-context)
+          && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+          && nodes=$(kubectl get nodes -o name)
+          && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+          && echo "$nodes" | grep -q "control-plane"
+          && { girus_ns=$(kubectl get namespace girus 2>&1); rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+          && test -f /tmp/iteam-k8s/pod-removido.txt
           && test -s /tmp/iteam-k8s/pod-removido.txt
           && kubectl get namespaces >/dev/null
           && { out=$(kubectl get namespace iteam-k8s 2>&1); rc=$?; test "$rc" -ne 0 && echo "$out" | grep -qi "not found"; }
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Conclua a prática anterior e remova o namespace iteam-k8s (kubectl delete namespace iteam-k8s) mantendo o cluster acessível.
+        errorMessage: Confirme o cluster interno do lab, conclua a prática anterior e remova o namespace iteam-k8s mantendo o cluster acessível.

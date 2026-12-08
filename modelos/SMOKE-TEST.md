@@ -13,7 +13,7 @@ Data: ___ | Girus CLI (`girus version`): ___ | SO/Arch: ___ | Docker: ___ | Kind
 | 5 | `docker-fundamentos-redes`, `docker-volumes`, `docker-compose` + persistência Redis AOF após `down`/`up -d` | 03 | `BLOCKED` | |
 | 6 | `iteam-ci-local`: `docker info \|\| inicia-docker`, bind mount `-v /tmp/iteam-ci:/app` com `node:22-alpine`, T2 falha controlada → recuperação | 04/05 | `BLOCKED` | |
 | 7 | `iteam-terraform-local` (`privileged: false`): `terraform version` >= 1.4, `fmt`/`init`/`validate`/`plan`/`apply`/no-op/`destroy` (T3 falha antes de destroy e passa após) | 06 | `BLOCKED` | |
-| 8 | `kubernetes-fundamentos` + `iteam-kubernetes`: Deployment Nginx 2 réplicas, Service NodePort + HTTP 200, scaling 2→4, self-healing (`delete pod` + novo Pod), limpeza `NotFound` | 07 | `BLOCKED` | |
+| 8 | `kubernetes-fundamentos` + `iteam-kubernetes`: identificação do cluster interno (`kind-*`, nó único, sem ns `girus`), Deployment Nginx 2 réplicas, Service NodePort + HTTP 200, scaling 2→4, self-healing (`delete pod` + novo Pod), limpeza `NotFound` | 07 | `BLOCKED` | |
 | 9 | `iteam-observabilidade`: T1 (HTTP 200/404 + `docker stats`), T2 falha antes de `docker stop` e passa após `stop`/`start` + HTTP 200 | 08 | `BLOCKED` | |
 | 10 | Egress GitHub de dentro do pod (`git clone`, `curl -fL` Pages), fluxo seguro de push e runs reais de Actions/Pages | 01/04/05 | `BLOCKED` | |
 
