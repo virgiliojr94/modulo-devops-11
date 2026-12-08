@@ -17,10 +17,17 @@ data:
     - name: Build e testes
       description: Utilize o Node no próprio lab ou via container node:22-alpine.
       steps:
-      - Verifique `node --version` e `docker info || inicia-docker`. A imagem `linuxtips/girus-devops:0.1` não traz Node pré-instalado; quando ausente, utilize `docker run --rm node:22-alpine node --version`.
-      - Clone o repositório publicado do curso e copie `starter/.` para `/tmp/iteam-ci`. Não use credenciais para clone público.
-      - Em `/tmp/iteam-ci`, execute `npm ci && npm test && npm run build`; sem Node local, execute `docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine sh -c "npm ci && npm test && npm run build"`.
-      - Verifique que existe `/tmp/iteam-ci/dist/index.html`. Se o bind mount não refletir os arquivos do pod, siga o procedimento homologado pelo professor.
+      - '**Passo 1 — Verificar Docker e Node:** a imagem <code>linuxtips/girus-devops:0.1</code> não traz o Node pré-instalado. Por isso, os comandos deste laboratório detectam automaticamente se existe <code>node</code> local ou utilizam o container <code>node:22-alpine</code> via Docker (iniciando o daemon com <code>inicia-docker</code> caso necessário). O resultado esperado é a exibição da versão do Node (como <code>v22.x</code>).'
+      - '`if command -v node >/dev/null; then node --version; else (docker info >/dev/null 2>&1 || inicia-docker) && docker run --rm node:22-alpine node --version; fi`'
+      - '**Passo 2 — Clonar o projeto inicial em estado limpo:** remova diretórios residuais de execuções anteriores, clone o repositório público do curso (sem necessidade de credenciais) e copie a pasta <code>starter</code> para <code>/tmp/iteam-ci</code>.'
+      - '`rm -rf /tmp/modulo-devops-11 /tmp/iteam-ci && git clone --depth 1 https://github.com/virgiliojr94/modulo-devops-11.git /tmp/modulo-devops-11 && cp -r /tmp/modulo-devops-11/starter /tmp/iteam-ci && ls -la /tmp/iteam-ci`'
+      - '**Passo 3 — Instalar dependências, testar e gerar o build:** execute em sequência <code>npm ci</code>, <code>npm test</code> e <code>npm run build</code> dentro de <code>/tmp/iteam-ci</code> (usando o Node local ou o container <code>node:22-alpine</code>). O resultado esperado é a aprovação de todos os testes e a geração da pasta <code>dist</code>.'
+      - '`if command -v node >/dev/null; then (cd /tmp/iteam-ci && npm ci && npm test && npm run build); else docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine sh -c "npm ci && npm test && npm run build"; fi`'
+      - '**Passo 4 — Conferir o artefato de build:** verifique se o arquivo <code>/tmp/iteam-ci/dist/index.html</code> foi criado e contém o título esperado <code>Painel de Status</code>.'
+      - '`test -f /tmp/iteam-ci/dist/index.html && grep -n "Painel de Status" /tmp/iteam-ci/dist/index.html`'
+      tips:
+      - title: Diferença entre npm install e npm ci
+        content: Em pipelines de CI, usa-se `npm ci` em vez de `npm install` porque ele instala exatamente as versões travadas no `package-lock.json`, removendo `node_modules` pré-existentes e garantindo builds reproduzíveis.
       validation:
       - command: >-
           test -f /tmp/iteam-ci/package.json
@@ -33,9 +40,18 @@ data:
     - name: Falha controlada
       description: Comprove que os testes atuam como gate de qualidade e depois restaure a implementação.
       steps:
-      - 'Faça backup de `src/status.js` (ex.: `cp /tmp/iteam-ci/src/status.js /tmp/iteam-ci-status.bak`) e altere `availability` para retornar `0` sempre.'
-      - 'Execute os testes registrando saída e código de retorno da falha: `(cd /tmp/iteam-ci && npm test) > /tmp/iteam-ci/ci-falha.log 2>&1; echo $? > /tmp/iteam-ci/ci-falha.rc` (ou via container `docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine npm test > /tmp/iteam-ci/ci-falha.log 2>&1; echo $? > /tmp/iteam-ci/ci-falha.rc`).'
-      - Restaure `src/status.js` a partir do backup e execute `npm test` novamente confirmando retorno `0`. No seu repositório GitHub, a falha e o sucesso precisam ser comprovados por runs reais do GitHub Actions.
+      - '**Passo 1 — Fazer backup do arquivo original:** salve uma cópia de segurança de <code>/tmp/iteam-ci/src/status.js</code> em <code>/tmp/iteam-ci-status.bak</code> antes de introduzir a falha proposital.'
+      - '`cp /tmp/iteam-ci/src/status.js /tmp/iteam-ci-status.bak`'
+      - '**Passo 2 — Injetar falha controlada:** substitua o cálculo da função <code>availability</code> em <code>/tmp/iteam-ci/src/status.js</code> para retornar sempre <code>0</code> e exiba o conteúdo do arquivo para confirmar a alteração.'
+      - '`sed -i ''s/return Math\.round.*/return 0;/'' /tmp/iteam-ci/src/status.js && cat /tmp/iteam-ci/src/status.js`'
+      - '**Passo 3 — Executar os testes e registrar a falha:** rode a suíte de testes salvando toda a saída em <code>/tmp/iteam-ci/ci-falha.log</code> e o código de saída diferente de zero em <code>/tmp/iteam-ci/ci-falha.rc</code>. O resultado esperado é um código de saída diferente de <code>0</code> e falhas visíveis no log.'
+      - '`if command -v node >/dev/null; then (cd /tmp/iteam-ci && npm test); else docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine npm test; fi > /tmp/iteam-ci/ci-falha.log 2>&1; echo $? > /tmp/iteam-ci/ci-falha.rc; echo "Exit code registrado: $(cat /tmp/iteam-ci/ci-falha.rc)"; tail -n 15 /tmp/iteam-ci/ci-falha.log`'
+      - '**Passo 4 — Restaurar a implementação e validar o sucesso:** recupere o arquivo original a partir de <code>/tmp/iteam-ci-status.bak</code> e execute <code>npm test</code> novamente para confirmar que todos os testes voltam a passar com retorno <code>0</code>.'
+      - '`cp /tmp/iteam-ci-status.bak /tmp/iteam-ci/src/status.js && if command -v node >/dev/null; then (cd /tmp/iteam-ci && npm test); else docker run --rm -v /tmp/iteam-ci:/app -w /app node:22-alpine npm test; fi`'
+      - '**Próximo passo na entrega real:** este laboratório comprova localmente como os testes bloqueiam regressões. No seu repositório GitHub, a falha controlada e a correção subsequente precisam ser comprovadas por execuções reais na aba **Actions** do GitHub após o <code>git push</code>.'
+      tips:
+      - title: Por que registrar o código de saída em arquivo
+        content: Sistemas de CI decidem se uma etapa passou ou falhou pelo **exit code** do processo (`0` indica sucesso e qualquer valor diferente de `0` interrompe o pipeline). Gravar `$?` em `/tmp/iteam-ci/ci-falha.rc` permite auditar esse comportamento antes de restaurar o código.
       validation:
       - command: >-
           test -f /tmp/iteam-ci/ci-falha.log

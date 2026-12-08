@@ -17,10 +17,21 @@ data:
     - name: Commit inicial
       description: Inicie um repositório isolado de treinamento.
       steps:
-      - Confira `git --version`.
-      - Execute `mkdir -p /tmp/iteam-git && cd /tmp/iteam-git && git init -b main`.
-      - 'Configure identidade local fictícia: `git config user.name "Aluno Lab" && git config user.email aluno@example.invalid`.'
-      - Crie `README.md` com um título, adicione com `git add README.md` e faça o primeiro commit na branch `main`.
+      - '**Passo 1 — Conferir o Git:** verifique se a ferramenta <code>git</code> está disponível no terminal do laboratório (o resultado esperado exibe a versão instalada, como <code>git version 2.x</code>).'
+      - '`git --version`'
+      - '**Passo 2 — Preparar repositório limpo:** remova eventuais resíduos de tentativas anteriores em <code>/tmp/iteam-git</code>, crie o diretório novamente e inicialize o repositório diretamente na branch <code>main</code> com <code>git init -b main</code>.'
+      - '`rm -rf /tmp/iteam-git && mkdir -p /tmp/iteam-git && cd /tmp/iteam-git && git init -b main`'
+      - '**Passo 3 — Configurar identidade local:** defina <code>user.name</code> e <code>user.email</code> fictícios apenas neste repositório local, garantindo que o <code>git commit</code> funcione sem exigir credenciais reais.'
+      - '`cd /tmp/iteam-git && git config user.name "Aluno Lab" && git config user.email aluno@example.invalid`'
+      - '**Passo 4 — Criar o arquivo inicial:** crie o arquivo <code>README.md</code> dentro de <code>/tmp/iteam-git</code> contendo um título Markdown inicial.'
+      - '`cd /tmp/iteam-git && printf ''# ITEAM DevOps\n'' > README.md`'
+      - '**Passo 5 — Adicionar e registrar o commit inicial:** envie <code>README.md</code> para a área de preparação (staging) com <code>git add</code> e registre o primeiro commit na branch <code>main</code>.'
+      - '`cd /tmp/iteam-git && git add README.md && git commit -m "docs: adiciona README inicial"`'
+      - '**Passo 6 — Conferir status e histórico:** confirme que a árvore de trabalho está limpa e que o primeiro commit aparece registrado na branch <code>main</code>.'
+      - '`cd /tmp/iteam-git && git status && git log --oneline`'
+      tips:
+      - title: Por que configurar identidade local sem usar --global
+        content: Usar `git config user.name` sem `--global` grava a identidade somente em `/tmp/iteam-git/.git/config`. Isso permite treinar commits neste laboratório descartável sem alterar configurações globais nem expor dados pessoais.
       validation:
       - command: >-
           git -C /tmp/iteam-git rev-parse --verify HEAD >/dev/null
@@ -33,9 +44,18 @@ data:
     - name: Branch e merge
       description: Pratique integração sem repositório remoto.
       steps:
-      - Crie a branch `feature/documentacao`, acrescente uma linha ao `README.md` e faça commit.
-      - Volte à `main` e integre com `git merge --no-ff feature/documentacao`.
-      - Observe `git log --oneline --graph --all` e mantenha a branch `feature/documentacao` até concluir a validação. Explique a diferença entre merge local e PR.
+      - '**Passo 1 — Criar a branch de trabalho:** acesse <code>/tmp/iteam-git</code> e crie a branch <code>feature/documentacao</code> a partir de <code>main</code> para isolar a nova alteração.'
+      - '`cd /tmp/iteam-git && git checkout -b feature/documentacao`'
+      - '**Passo 2 — Alterar e commitar na branch:** adicione uma nova linha ao <code>README.md</code>, prepare o arquivo e registre o commit dentro da branch <code>feature/documentacao</code>.'
+      - '`cd /tmp/iteam-git && printf ''Laboratorio de versionamento e integracao continua.\n'' >> README.md && git add README.md && git commit -m "docs: detalha objetivo no README"`'
+      - '**Passo 3 — Voltar à main e fazer merge sem fast-forward:** retorne à branch <code>main</code> e integre <code>feature/documentacao</code> usando <code>--no-ff</code> com mensagem explícita via <code>-m</code> (isso força a criação de um merge commit sem abrir o editor interativo <code>vi</code>).'
+      - '`cd /tmp/iteam-git && git checkout main && git merge --no-ff feature/documentacao -m "merge: integra feature/documentacao em main"`'
+      - '**Passo 4 — Visualizar o grafo de commits:** inspecione o histórico em grafo para confirmar os dois commits pais do merge commit e a presença das duas branches.'
+      - '`cd /tmp/iteam-git && git log --oneline --graph --all`'
+      - '**Atenção — mantenha a branch antes de validar:** não apague a branch <code>feature/documentacao</code> antes de clicar em validar a tarefa, pois a verificação automática confirma que ela existe e é ancestral de <code>main</code>. Em projetos reais no GitHub, em vez de rodar <code>git merge</code> direto na <code>main</code> local, você envia a branch com <code>git push</code> e abre um **Pull Request (PR)** para revisão de código e execução das verificações de CI antes da integração.'
+      tips:
+      - title: Por que usar --no-ff e -m no merge
+        content: A flag `--no-ff` impede o fast-forward e registra um commit de junção com dois pais, preservando no histórico quando a branch `feature/documentacao` foi integrada. Já a flag `-m "..."` fornece a mensagem diretamente na linha de comando, evitando que o Git abra o editor `vi` e trave o terminal.
       validation:
       - command: >-
           git -C /tmp/iteam-git rev-parse --verify refs/heads/feature/documentacao >/dev/null
