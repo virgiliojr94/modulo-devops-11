@@ -5,9 +5,11 @@ Documentação oficial ativa: [portal](https://girus.io/), [CLI e plataforma](ht
 ## Preparação no host
 Docker funcional, Linux/macOS ou Windows com WSL2 e integração do Docker. O portal recomenda pelo menos 4 GB de RAM e 5 GB de disco; reserve espaço adicional (recomendado >= 15 GB livres) para imagens de laboratório e camadas Docker-in-Docker. Use ambiente dedicado, nunca servidores ou clusters compartilhados de produção.
 
+> **Caminho rápido recomendado (alunos):** execute `./setup.sh` na raiz do repositório (veja [setup.sh](setup.sh)). O script verifica SO, arquitetura e pré-requisitos, solicita autorização antes de instalar o Girus quando ausente, cria ou reutiliza o cluster dedicado `kind-girus` sem tocar em clusters externos, importa os seis `ConfigMap`s do módulo e valida a disponibilidade dos laboratórios.
+
 > **Atenção à arquitetura:** as imagens de laboratório `linuxtips/girus-devops:0.1`, `linuxtips/girus-kind-single-node:0.1` e `linuxtips/girus-localstack:0.1` estão publicadas apenas para `linux/amd64`. Em máquinas Apple Silicon (ARM64), valide previamente a emulação ou utilize máquinas `x86_64` do laboratório.
 
-Instale pela documentação oficial conferindo sempre o script antes da execução:
+Para instalação manual passo a passo pela documentação oficial, confira sempre o script antes da execução:
 
 ```bash
 curl -fsSL https://girus.linuxtips.io -o girus-install.sh

@@ -13,8 +13,10 @@ Seis manifests `ConfigMap` (`app: girus-lab-template`, namespace `girus`), segui
 
 Os demais laboratórios oficiais da trilha (`docker-fundamentos`, `docker-fundamentos-redes`, `docker-volumes`, `docker-compose`, `kubernetes-fundamentos` e, opcionalmente, `terraform-fundamentos`) são reutilizados integralmente (`REUSE`) diretamente do catálogo embutido no cluster.
 
-## Instalar no cluster local do Girus (professor)
-No host, após `girus create cluster`, confirme o contexto Kubernetes **do Girus** (`kind-girus`); nunca aplique em cluster de produção ou compartilhado.
+## Instalar no cluster local do Girus (professor ou aluno via `setup.sh`)
+Para alunos e preparação rápida, o script unificado [setup.sh](../setup.sh) na raiz do repositório automatiza de forma idempotente a criação/reutilização do cluster `kind-girus`, a importação dos seis `ConfigMap`s no contexto dedicado e a validação no backend.
+
+No fluxo manual pelo host, após `girus create cluster`, confirme o contexto Kubernetes **do Girus** (`kind-girus`); nunca aplique em cluster de produção ou compartilhado.
 
 > **Importante:** o `girus-backend` carrega os `ConfigMap`s de laboratório **somente na inicialização**. Aplicar manifestos via `kubectl apply` sem reiniciar o deployment do backend não exibe os templates na interface web nem em `girus list labs`.
 

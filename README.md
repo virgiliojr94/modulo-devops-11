@@ -27,8 +27,19 @@ Proposta de 32 horas para oito aulas; a carga horária oficial será confirmada 
 
 A Aula 07 é definitiva, com 70 minutos de teoria, 10 minutos de preparação e 160 minutos de prática guiada de Kubernetes no Girus. O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério arquitetural de quando não adotar orquestração.
 
+## Quick Start (alunos)
+Com o **Docker** em execução (Linux, macOS ou Windows via WSL2) e uma conta no GitHub:
+
+```bash
+git clone https://github.com/virgiliojr94/modulo-devops-11.git
+cd modulo-devops-11
+./setup.sh
+```
+
+O script [setup.sh](setup.sh) verifica sistema operacional, arquitetura e pré-requisitos, pede autorização antes de baixar o instalador oficial do Girus (se ainda não estiver instalado), reutiliza ou cria o cluster local dedicado (`kind-girus`) sem alterar clusters externos, importa os seis laboratórios do módulo e confirma que todos foram carregados. Para uso não interativo após conferir o instalador oficial, use `./setup.sh --yes`.
+
 ## Antes da primeira aula
-Leia [GIRUS.md](GIRUS.md), instale o ambiente no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios podem ser descartáveis: envie seu progresso para o GitHub antes de encerrar cada sessão.
+Execute o Quick Start acima (ou siga o passo a passo manual em [GIRUS.md](GIRUS.md)) no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios podem ser descartáveis: envie seu progresso para o GitHub antes de encerrar cada sessão.
 
 ## Como entregar
 Um único repositório por aluno ou dupla, conforme orientação em sala. Um PR por marco, commits explicativos e evidências reproduzíveis. Veja [ENTREGA.md](ENTREGA.md) e [RUBRICA.md](RUBRICA.md). Entrega parcial conta. Datas e modalidade individual/dupla serão definidas pelo professor.

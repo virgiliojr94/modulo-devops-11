@@ -6,10 +6,12 @@ No repositório do curso, execute:
 ```bash
 python3 scripts/validate_course.py
 python3 scripts/test_validators.py
+python3 scripts/test_setup.py
 ```
 
-- `scripts/validate_course.py` (Python 3 + PyYAML): verifica as 8 aulas totalizando **32h**, rubrica totalizando **10,0 pontos**, links Markdown relativos, sintaxe externa e interna dos **6 manifests** em `girus/labs/*/lab.yaml`, compatibilidade com `girus create lab -f` e ausência de gabaritos em `starter/`.
+- `scripts/validate_course.py` (Python 3 + PyYAML): verifica as 8 aulas totalizando **32h**, rubrica totalizando **10,0 pontos**, links Markdown relativos, sintaxe externa e interna dos **6 manifests** em `girus/labs/*/lab.yaml`, compatibilidade com `girus create lab -f`, existência/permissão de `setup.sh` e ausência de gabaritos em `starter/`.
 - `scripts/test_validators.py` (Python 3 + PyYAML + `git` + `node`/`npm`): executa **testes de regressão positivos e negativos** diretamente sobre os comandos `validation[].command` extraídos dos manifests em `girus/labs/`, capturando códigos de saída reais e comprovando proteção contra falsos positivos (erros suprimidos, arquivos residuais, estados iniciais e transições de estado do Kubernetes).
+- `scripts/test_setup.py` (Python 3): executa **testes automatizados isolados** do instalador `setup.sh` cobrindo instalação nova (com autorização interativa, `--yes` e recusa), instalação existente, reexecução idempotente, isolamento de clusters externos, aviso ARM64 e falhas de dependências, sem instalar nada no host.
 
 Em `starter/`, execute `npm ci && npm test && npm run build`. A atividade ainda não contém Dockerfile ou workflows porque são entregáveis do aluno.
 
