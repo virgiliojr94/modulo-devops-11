@@ -54,7 +54,7 @@ data:
         description: "Aprenda a criar, editar, copiar e manipular arquivos no Linux, entendendo os conceitos de redirecionamento e comandos para processamento de texto."
         steps:
           - "**Editores e criação de arquivo:** no Linux, editores como <code>vim</code> (modos normal e inserção: <code>i</code> insere, <code>Esc</code> sai do modo inserção, <code>:wq</code> salva e sai, <code>:q!</code> sai sem salvar) e <code>nano</code> editam arquivos interativamente. Para evitar bloqueio interativo e garantir o conteúdo inicial em <code>~/lab-practice/notes.txt</code>, execute o comando abaixo."
-          - "`cd ~/lab-practice && printf 'Minhas anotações sobre Linux:\n1. Linux é um sistema operacional baseado em Unix\n2. Foi criado por Linus Torvalds em 1991\n3. O símbolo do Linux é um pinguim chamado Tux\n' > notes.txt && cat notes.txt`"
+          - "`cd ~/lab-practice && printf 'Minhas anotações sobre Linux:\\n1. Linux é um sistema operacional baseado em Unix\\n2. Foi criado por Linus Torvalds em 1991\\n3. O símbolo do Linux é um pinguim chamado Tux\\n' > notes.txt && cat notes.txt`"
           - "**Copiando e renomeando arquivos:** crie uma cópia de segurança chamada <code>notes-backup.txt</code>, teste renomeá-la com <code>mv</code> para <code>backup-1.txt</code> e restaure o nome <code>notes-backup.txt</code> exigido na validação."
           - "`cd ~/lab-practice && cp notes.txt notes-backup.txt && mv notes-backup.txt backup-1.txt && mv backup-1.txt notes-backup.txt && ls -l notes*.txt`"
           - "**Comparando arquivos idênticos:** execute <code>diff</code> entre <code>notes.txt</code> e <code>notes-backup.txt</code>; sem diferenças, a saída é vazia com código <code>0</code>."

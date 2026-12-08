@@ -111,9 +111,11 @@ for path in labs:
         require(outer['metadata']['labels']['app'] == 'girus-lab-template', str(path))
         require(inner['name'] == path.parent.name and bool(inner['tasks']), str(path))
         require(bool(inner.get('title')) and bool(inner.get('image')), f'Metadados incompletos: {path}')
+        check_plain_text(inner.get('title', ''), f'{path.parent.name}.title')
         check_plain_text(inner.get('description', ''), f'{path.parent.name}.description')
         for t_idx, task in enumerate(inner['tasks'], 1):
             require(bool(task.get('steps')) and bool(task.get('validation')), f'Tarefa incompleta: {path} -> {task.get("name")}')
+            check_plain_text(task.get('name', ''), f'{path.parent.name}.tasks[{t_idx}].name')
             check_plain_text(task.get('description', ''), f'{path.parent.name}.tasks[{t_idx}].description')
             cmd_count = 0
             for s_idx, step in enumerate(task['steps'], 1):
@@ -128,6 +130,7 @@ for path in labs:
                         cmd = stripped[1:-1].strip()
                         cmd_count += 1
                         require(bool(cmd), f'Comando vazio entre crases: {path.parent.name} T{t_idx} S{s_idx}')
+                        require('\n' not in cmd, f'Comando copiável multilinha em {path.parent.name} T{t_idx} S{s_idx}: use escape \\\\n em YAML')
                         require(
                             not PLACEHOLDER_RE.search(cmd),
                             f'Placeholder literal em comando copiável: {path.parent.name} T{t_idx} S{s_idx}: {cmd!r}',
