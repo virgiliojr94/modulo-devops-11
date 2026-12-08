@@ -479,9 +479,20 @@ if cfg['cluster_down']:
     sys.stderr.write('Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused\\n')
     sys.exit(1)
 
+if args == ['config', 'current-context']:
+    print(cfg['context'])
+    sys.exit(0)
+
 if args == ['get', 'namespaces']:
     print('default\\nkube-system')
     sys.exit(0)
+
+if args == ['get', 'namespace', 'girus']:
+    if cfg['girus_ns_exists']:
+        print('girus Active')
+        sys.exit(0)
+    sys.stderr.write('Error from server (NotFound): namespaces "girus" not found\\n')
+    sys.exit(1)
 
 if args == ['get', 'namespace', 'iteam-k8s']:
     if cfg['ns_exists']:
@@ -489,6 +500,11 @@ if args == ['get', 'namespace', 'iteam-k8s']:
         sys.exit(0)
     sys.stderr.write(cfg['ns_missing_err'] + '\\n')
     sys.exit(1)
+
+if args == ['get', 'nodes', '-o', 'name']:
+    for n in cfg['nodes']:
+        print(n)
+    sys.exit(0)
 
 if args[:2] == ['get', 'nodes']:
     print(cfg['node_ip'])
@@ -562,6 +578,9 @@ sys.exit(0)
             def set_cfg(**kwargs):
                 base = {
                     'cluster_down': False,
+                    'context': 'kind-kind',
+                    'nodes': ['node/kind-control-plane'],
+                    'girus_ns_exists': False,
                     'ns_exists': False,
                     'ns_missing_err': 'Error from server (NotFound): namespaces "iteam-k8s" not found',
                     'deploy_exists': False,
@@ -593,9 +612,27 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T1 NEGATIVO: 2/1 Ready (não pronto)
+            # T1 NEGATIVO: contexto externo (não kind-*) deve ser rejeitado
             k8s_dir.mkdir()
             (k8s_dir / 'replicas-inicial.txt').write_text('2\n', encoding='utf-8')
+            set_cfg(context='prod-eks', ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T1 NEGATIVO: cluster Girus do host (com namespace girus) deve ser rejeitado
+            set_cfg(context='kind-girus', girus_ns_exists=True, ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T1 NEGATIVO: cluster multi-nó (não single-node interno) deve ser rejeitado
+            set_cfg(nodes=['node/kind-control-plane', 'node/kind-worker'], ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T1 NEGATIVO: 2/1 Ready (não pronto)
             set_cfg(ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='1')
             rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
@@ -679,7 +716,18 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T4 POSITIVO: prática prévia registrada, cluster acessível e namespace removido (NotFound)
+            # T4 NEGATIVO: contexto externo ou cluster Girus do host rejeitados na limpeza
+            set_cfg(context='prod-eks', ns_exists=False)
+            rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            set_cfg(context='kind-girus', girus_ns_exists=True, ns_exists=False)
+            rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T4 POSITIVO: cluster interno confirmado, prática prévia registrada e namespace removido (NotFound)
             set_cfg(ns_exists=False)
             rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertEqual(rc, 0)

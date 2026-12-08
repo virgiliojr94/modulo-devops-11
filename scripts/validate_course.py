@@ -56,6 +56,24 @@ require('https://github.com/badtuxx/girus-labs' in girus_doc, 'GIRUS.md deve ref
 girus_readme = (root / 'girus/README.md').read_text(encoding='utf-8')
 require('girus create lab -f' in girus_readme, 'girus/README.md deve documentar girus create lab -f')
 require('rollout restart deployment/girus-backend' in girus_readme, 'girus/README.md deve documentar restart do backend')
+require('girus/labs/iteam-*/lab.yaml' in girus_readme, 'girus/README.md deve desinstalar apenas girus/labs/iteam-*/lab.yaml')
+require('kubectl delete -f girus/labs/ -R' not in girus_readme.split('Não execute')[0], 'girus/README.md não deve instruir kubectl delete -f girus/labs/ -R')
+
+for doc_name in ('README.md', 'PROFESSOR.md', 'FONTES.md', 'aula-07/README.md'):
+    doc_text = (root / doc_name).read_text(encoding='utf-8').lower()
+    require('em preparação' not in doc_text, f'{doc_name} ainda contém referência a slides em preparação')
+
+aula07 = (root / 'aula-07/README.md').read_text(encoding='utf-8')
+require('70 minutos' in aula07 and '10 minutos' in aula07 and '160 minutos' in aula07, 'aula-07/README.md deve alinhar 70 min teoria, 10 min preparação e 160 min prática')
+
+linux_license = root / 'girus/labs/linux-comandos-basicos/LICENSE'
+require(linux_license.is_file(), 'Cópia integral da GPL-3.0 ausente em girus/labs/linux-comandos-basicos/LICENSE')
+if linux_license.is_file():
+    lic_text = linux_license.read_text(encoding='utf-8')
+    require('GNU GENERAL PUBLIC LICENSE' in lic_text and 'Version 3' in lic_text, 'LICENSE em linux-comandos-basicos deve conter GPL v3')
+
+linux_raw = (root / 'girus/labs/linux-comandos-basicos/lab.yaml').read_text(encoding='utf-8')
+require('GPL-3.0' in linux_raw and '2026-12-08' in linux_raw, 'linux-comandos-basicos/lab.yaml deve conter aviso GPL-3.0 e data da modificação')
 
 labs = sorted((root / 'girus/labs').glob('*/lab.yaml'))
 found_lab_names = {p.parent.name for p in labs}
