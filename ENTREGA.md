@@ -10,7 +10,7 @@ Envie o link do seu repositório e do GitHub Pages, conforme canal e prazo defin
 - [ ] CI no PR: links de uma execução com falha e outra bem-sucedida; teste não removido.
 - [ ] CD: execução bem-sucedida após merge; URL pública ou acessível ao avaliador, HTTP e conteúdo verificados.
 - [ ] Terraform: arquivos `.tf`, `fmt`, `validate`, `plan`, `apply`, segundo plan sem mudanças e `destroy` (logs sanitizados, sem state ou binários).
-- [ ] Análise de Kubernetes: Pod, Deployment, Service, self-healing, scaling e quando não utilizar.
+- [ ] Kubernetes (`evidencias/M7.md`): evidências da prática no Girus (Deployment Nginx 2 réplicas, Service, HTTP 200, scaling 2→4, self-healing e limpeza) e análise de Pod, Deployment, Service e quando não utilizar Kubernetes.
 - [ ] Runbook com sintoma, diagnóstico, hipótese, correção, validação e limitações de traces.
 - [ ] Nenhum token, `.env`, `*.tfstate*`, `.terraform/`, `*.tfplan`, `node_modules/` ou `dist/` versionado.
 

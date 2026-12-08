@@ -11,21 +11,21 @@ Neste módulo, você levará uma aplicação do código versionado ao build, tes
 - **[Atividade integradora](ATIVIDADE.md):** desafio independente, realizado no seu próprio repositório a partir de [starter](starter/README.md). Não copie a solução do exemplo.
 
 ## Trilha do módulo
-Proposta de 30 horas para oito aulas; a carga horária oficial será confirmada pelo professor.
+Proposta de 32 horas para oito aulas; a carga horária oficial será confirmada pelo professor.
 
 | Aula | Conteúdo | Horas | Laboratório / entrega |
 |---|---|---:|---|
-| [01](aula-01/README.md) | DevOps e Git | 4 | Git, branch e PR |
-| [02](aula-02/README.md) | Linux e Docker | 4 | Terminal, Nginx |
-| [03](aula-03/README.md) | Redes, volumes e Compose | 4 | Stack e persistência |
-| [04](aula-04/README.md) | Conteinerização e CI | 4 | Dockerfile, CI vermelho → verde |
-| [05](aula-05/README.md) | Cloud e entrega contínua | 4 | Publicação automática no Pages |
-| [06](aula-06/README.md) | Terraform e IaC | 4 | Plan, apply e destroy locais |
-| [07](aula-07/README.md) | Kubernetes: conceitos e critérios de adoção | 2 | Análise de cenário versionada; prática opcional |
-| [08](aula-08/README.md) | Observabilidade, projeto e carreira | 4 | Diagnóstico e demonstração final |
-| **Total** | | **30** | |
+| [01](aula-01/README.md) | DevOps e Git | 4 | `iteam-git`, branch e PR |
+| [02](aula-02/README.md) | Linux e Docker | 4 | `linux-comandos-basicos` (patch), `docker-fundamentos`, Nginx |
+| [03](aula-03/README.md) | Redes, volumes e Compose | 4 | `docker-fundamentos-redes`, `docker-volumes`, `docker-compose` |
+| [04](aula-04/README.md) | Conteinerização e CI | 4 | `iteam-ci-local`, Dockerfile, CI vermelho → verde |
+| [05](aula-05/README.md) | Cloud e entrega contínua | 4 | `iteam-ci-local` (reuso), publicação automática no Pages |
+| [06](aula-06/README.md) | Terraform e IaC | 4 | `iteam-terraform-local`, plan, apply e destroy locais |
+| [07](aula-07/README.md) | Kubernetes: teoria, prática e critérios de adoção | 4 | `kubernetes-fundamentos`, `iteam-kubernetes` e análise de cenário |
+| [08](aula-08/README.md) | Observabilidade, projeto e carreira | 4 | `iteam-observabilidade`, diagnóstico e demonstração final |
+| **Total** | | **32** | |
 
-A Aula 07 segue o conteúdo teórico informado pelo professor; a apresentação ainda será produzida. A prática Kubernetes no Girus é opcional, não requisito do deploy final.
+A Aula 07 é definitiva, com bloco teórico e prática guiada de Kubernetes no Girus; a apresentação ainda será concluída. O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério arquitetural de quando não adotar orquestração.
 
 ## Antes da primeira aula
 Leia [GIRUS.md](GIRUS.md), instale o ambiente no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios podem ser descartáveis: envie seu progresso para o GitHub antes de encerrar cada sessão.

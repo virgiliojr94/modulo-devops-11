@@ -14,7 +14,7 @@ Crie um repositório vazio no GitHub, por exemplo `devops-status-SEUNOME` (visib
 | M4 | [04](aula-04/README.md) | `Dockerfile`, `.dockerignore`, CI com falha e recuperação |
 | M5 | [05](aula-05/README.md) | Workflow de deploy, URL Pages e verificação HTTP |
 | M6 | [06](aula-06/README.md) | `infra/` com HCL, ciclo local e limpeza |
-| M7 | [07](aula-07/README.md) | Análise conceitual de Kubernetes e justificativa de adoção |
+| M7 | [07](aula-07/README.md) | Prática guiada de Kubernetes no Girus (`iteam-kubernetes`) e análise de adoção |
 | M8 | [08](aula-08/README.md) | Evidências de diagnóstico, runbook e apresentação |
 
 ## Contrato do desafio
@@ -22,7 +22,7 @@ Crie um repositório vazio no GitHub, por exemplo `devops-status-SEUNOME` (visib
 - Docker, Compose, workflows, HCL e documentação de operação devem ser criados pelo aluno. Os arquivos não vêm resolvidos.
 - O Pages publica a pasta `dist/`, não a imagem Docker; documente os dois caminhos. O Redis ou serviço auxiliar da Aula 3 não se torna dependência da aplicação estática; é um exercício isolado de rede/persistência.
 - IaC é uma demonstração local: não declare que criou uma nuvem real. Não use credenciais AWS, nem aceite cobrança. `terraform_data` é um recurso local integrado ao Terraform, não uma VM.
-- Kubernetes é avaliado conceitualmente; não é necessário implantar o projeto em cluster. A prática complementar, se houver, ocorre no Girus.
+- Kubernetes tem teoria e prática definitiva no Girus (`kubernetes-fundamentos` + `iteam-kubernetes`: Deployment Nginx, Service, HTTP 200, scaling 2→4, self-healing e limpeza). O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério de não adotar orquestração onde não é necessária.
 - Logs HTTP e estatísticas de containers serão suficientes para a prática introdutória de observabilidade; traces distribuídos serão discutidos conceitualmente, não simulados como se fossem reais.
 - Evidências em `evidencias/` devem conter data, comando, saída relevante e explicação breve. Nunca inclua segredos, state, arquivos de plano ou dados pessoais.
 - Cada marco deve ter commits compreensíveis, PR com descrição e link de evidência. Ver [ENTREGA.md](ENTREGA.md).

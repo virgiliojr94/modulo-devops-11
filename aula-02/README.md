@@ -9,7 +9,7 @@ Concluir ou registrar as pendências dos marcos anteriores.
 Terminal Linux, imagem, container, Docker Hub, execução e ciclo de vida.
 
 ## Laboratório
-linux_comandos-basicos + docker_fundamentos. Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus/README.md) quando aplicável.
+`linux-comandos-basicos` (com patch local) + `docker-fundamentos`. Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus/README.md) quando aplicável.
 
 ## Atividade versionada
 1. Faça o laboratório Linux: navegação, arquivos, leitura e permissões básicas. Em seguida, faça o lab Docker oficial.

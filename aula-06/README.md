@@ -9,10 +9,10 @@ Concluir ou registrar as pendências dos marcos anteriores.
 IaC, HCL, providers e resources, state, init/plan/apply/destroy, drift.
 
 ## Laboratório
-iteam-terraform-local (principal); terraform_fundamentos (demonstração condicional). Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus/README.md) quando aplicável.
+`iteam-terraform-local` (principal); `terraform-fundamentos` (demonstração opcional em LocalStack). Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus/README.md) quando aplicável.
 
 ## Atividade versionada
-1. O lab oficial `terraform_fundamentos` usa `aws_instance` e provider AWS; não execute apply nesse lab sem sandbox comprovadamente isolado e autorização do professor. Use `iteam-terraform-local` para a prática gratuita.
+1. Use `iteam-terraform-local` para a prática principal: ele exercita `fmt`, `init`, `validate`, `plan`, `apply`, no-op e `destroy` localmente sem credenciais nem download de provider. O lab oficial embutido `terraform-fundamentos` usa LocalStack (emulação AWS local, sem conta real), mas é opcional por não cobrir `destroy`/no-op e exigir download de provider externo.
 2. Crie `infra/main.tf`, `variables.tf` e `outputs.tf` no seu projeto. Declare recurso integrado `terraform_data` com entrada parametrizada e um output útil. Use Terraform >= 1.4. Não adicione provider externo nem credenciais.
 3. Execute `terraform fmt -check`, `init`, `validate`, `plan -out=local.tfplan`, revise e aplique o plano. Faça um segundo plan, que deve reportar nenhuma mudança. Altere uma variável e observe a diferença; restaure o valor original. Execute `destroy` e confirme ausência de recursos no state.
 4. Versione somente HCL e lockfile se gerado. Registre saídas sanitizadas; não envie state, plano nem `.terraform/`.

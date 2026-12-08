@@ -9,10 +9,10 @@ Concluir ou registrar as pendências dos marcos anteriores.
 Redes Docker, resolução por nome, persistência e Compose declarativo.
 
 ## Laboratório
-docker_fundamentos-redes + docker_volumes + docker_compose. Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus/README.md) quando aplicável.
+`docker-fundamentos-redes` + `docker-volumes` + `docker-compose`. Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus/README.md) quando aplicável.
 
 ## Atividade versionada
-1. Execute os labs oficiais conforme tempo disponível (prioridade: Compose, rede e persistência).
+1. Execute os labs oficiais conforme tempo disponível (prioridade: `docker-compose`, `docker-volumes` e `docker-fundamentos-redes`). O warning sobre a chave `version: '3.8'` no lab oficial é esperado; no seu `compose.yaml` do projeto (M3), omita `version:` e configure explicitamente o volume nomeado com AOF no Redis.
 2. Crie `compose.yaml` com Nginx e Redis em uma rede nomeada, volume nomeado para Redis, persistência habilitada (AOF) e porta HTTP livre. Não publique a porta do Redis no host.
 3. Rode `docker compose config`, `docker compose up -d`, `docker compose ps`. Demonstre comunicação entre serviços pelo nome usando ferramenta de resolução ou cliente na mesma rede. Grave um valor com `redis-cli` e confirme que sobrevive a `docker compose down` seguido de `up -d`.
 4. Registre as evidências e faça `docker compose down -v` somente após concluir o teste, no projeto de laboratório. Na Aula 4 você pode substituir o serviço web pela imagem da aplicação.
