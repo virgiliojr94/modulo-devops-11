@@ -1,8 +1,19 @@
 # Validação e publicação
 
-No repositório do curso, execute `python3 scripts/validate_course.py` (Python 3 + PyYAML). Verifica trilha, links Markdown relativos, rubrica, manifests e ausência de soluções no starter. Não executa Docker, Terraform, Girus ou GitHub.
+## Validação estática e regressão de validadores (sem dependências de runtime no host)
+No repositório do curso, execute:
+
+```bash
+python3 scripts/validate_course.py
+python3 scripts/test_validators.py
+```
+
+- `scripts/validate_course.py` (Python 3 + PyYAML): verifica as 8 aulas totalizando **32h**, rubrica totalizando **10,0 pontos**, links Markdown relativos, sintaxe externa e interna dos **6 manifests** em `girus/labs/*/lab.yaml`, compatibilidade com `girus create lab -f` e ausência de gabaritos em `starter/`.
+- `scripts/test_validators.py` (Python 3 + PyYAML + `git` + `node`/`npm`): executa **testes de regressão positivos e negativos** diretamente sobre os comandos `validation[].command` extraídos dos manifests em `girus/labs/`, capturando códigos de saída reais e comprovando proteção contra falsos positivos (erros suprimidos, arquivos residuais, estados iniciais e transições de estado do Kubernetes).
 
 Em `starter/`, execute `npm ci && npm test && npm run build`. A atividade ainda não contém Dockerfile ou workflows porque são entregáveis do aluno.
+
+> **Importante:** esses scripts comprovam integridade estrutural e lógica dos validadores, mas **não executam Girus, Docker, Terraform ou Kubernetes reais**. A homologação funcional permanece `BLOCKED` até execução em máquina com Girus instalado ([modelos/SMOKE-TEST.md](../modelos/SMOKE-TEST.md)).
 
 ## Publicar no GitHub
 O arquivo ZIP inclui a árvore de trabalho; o arquivo `.bundle` separado preserva o histórico Git. Se usar o bundle, rode `git clone iteam-devops-modulo-11.bundle iteam-devops-modulo-11`, entre no diretório e altere o remote. Crie um repositório vazio (sem README) em sua conta. Com GitHub CLI autenticado e sem repositório remoto preexistente, `gh repo create virgiliojr94/iteam-devops-modulo-11 --private --source=. --remote=origin --push` para a árvore sem origin. Revise a visibilidade antes de tornar público; o material contém links aos slides institucionais. Se clonar o bundle, remova o origin local antes do comando (`git remote remove origin`). Alternativamente crie pelo navegador, configure `git remote add origin <URL do repositório criado>` e `git push -u origin main`. Não sobrescreva repositórios existentes.

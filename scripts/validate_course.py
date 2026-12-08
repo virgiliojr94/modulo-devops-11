@@ -1,46 +1,103 @@
+from decimal import Decimal
 from pathlib import Path
 import re
 import sys
-from decimal import Decimal
 import yaml
 
 root = Path(__file__).resolve().parents[1]
 errors = []
+
+EXPECTED_LABS = {
+    'iteam-git',
+    'linux-comandos-basicos',
+    'iteam-ci-local',
+    'iteam-terraform-local',
+    'iteam-kubernetes',
+    'iteam-observabilidade',
+}
+
+
 def require(ok, message):
     if not ok:
         errors.append(message)
 
+
 for n in ('01', '02', '03', '04', '05', '06', '07', '08'):
     require((root / f'aula-{n}/README.md').is_file(), f'Aula {n} ausente')
-readme = (root / 'README.md').read_text()
+
+readme = (root / 'README.md').read_text(encoding='utf-8')
 hours = re.findall(r'^\| \[\d{2}\].*?\| (\d+) \|', readme, re.M)
-require(len(hours) == 8 and sum(map(int,hours)) == 30, 'Trilha não totaliza 30h')
-rubric = (root / 'RUBRICA.md').read_text()
+require(
+    len(hours) == 8 and sum(map(int, hours)) == 32,
+    f'Trilha não totaliza 32h (encontrado: {hours})',
+)
+
+rubric = (root / 'RUBRICA.md').read_text(encoding='utf-8')
 points = re.findall(r'^\| (?:M[1-8]|DOC) \|.*?\| (\d+,\d+) \|', rubric, re.M)
-require(len(points) == 9 and sum(Decimal(p.replace(',', '.')) for p in points) == 10, 'Rubrica não totaliza 10')
+require(
+    len(points) == 9 and sum(Decimal(p.replace(',', '.')) for p in points) == Decimal('10.0'),
+    f'Rubrica não totaliza 10,0 pontos (encontrado: {points})',
+)
+
 for f in root.rglob('*.md'):
-    if '.git' in f.parts: continue
-    for link in re.findall(r'\[[^\]]+\]\(([^)]+)\)', f.read_text()):
-        if '://' in link or link.startswith('#'): continue
+    if '.git' in f.parts:
+        continue
+    text = f.read_text(encoding='utf-8')
+    for link in re.findall(r'\[[^\]]+\]\(([^)]+)\)', text):
+        if '://' in link or link.startswith('#'):
+            continue
         require((f.parent / link.split('#')[0]).exists(), f'Link quebrado: {f.relative_to(root)} -> {link}')
-labs = list((root / 'girus/labs').glob('*/lab.yaml'))
-require(len(labs) == 4, 'Quantidade de labs próprios diferente de quatro')
+
+girus_doc = (root / 'GIRUS.md').read_text(encoding='utf-8')
+require('https://github.com/linuxtips/girus' not in girus_doc, 'GIRUS.md ainda referencia URL 404 linuxtips/girus')
+require('https://github.com/badtuxx/girus-cli' in girus_doc, 'GIRUS.md deve referenciar badtuxx/girus-cli')
+require('https://github.com/badtuxx/girus-labs' in girus_doc, 'GIRUS.md deve referenciar badtuxx/girus-labs')
+
+girus_readme = (root / 'girus/README.md').read_text(encoding='utf-8')
+require('girus create lab -f' in girus_readme, 'girus/README.md deve documentar girus create lab -f')
+require('rollout restart deployment/girus-backend' in girus_readme, 'girus/README.md deve documentar restart do backend')
+
+labs = sorted((root / 'girus/labs').glob('*/lab.yaml'))
+found_lab_names = {p.parent.name for p in labs}
+require(
+    found_lab_names == EXPECTED_LABS,
+    f'Conjunto de labs divergente. Esperado={sorted(EXPECTED_LABS)}, encontrado={sorted(found_lab_names)}',
+)
+
 for path in labs:
     try:
-        outer = yaml.safe_load(path.read_text())
+        raw = path.read_text(encoding='utf-8')
+        outer = yaml.safe_load(raw)
         inner = yaml.safe_load(outer['data']['lab.yaml'])
+        require('kind: ConfigMap' in raw and 'app: girus-lab-template' in raw, f'Compatibilidade AddLabFromFile falhou: {path}')
+        lines = raw.splitlines()
+        lab_idx = next(i for i, line in enumerate(lines) if 'lab.yaml:' in line)
+        head_block = '\n'.join(lines[lab_idx:lab_idx + 11])
+        require('name:' in head_block and 'title:' in head_block, f'Cabeçalho lab.yaml fora das 10 linhas esperadas pelo CLI: {path}')
         require(outer['kind'] == 'ConfigMap' and outer['metadata']['namespace'] == 'girus', str(path))
         require(outer['metadata']['labels']['app'] == 'girus-lab-template', str(path))
-        require(inner['name'] == path.parent.name and inner['tasks'], str(path))
+        require(inner['name'] == path.parent.name and bool(inner['tasks']), str(path))
+        require(bool(inner.get('title')) and bool(inner.get('image')), f'Metadados incompletos: {path}')
         for task in inner['tasks']:
-            require(bool(task['steps']) and bool(task['validation']), f'Tarefa incompleta: {path}')
+            require(bool(task.get('steps')) and bool(task.get('validation')), f'Tarefa incompleta: {path} -> {task.get("name")}')
             for check in task['validation']:
-                require(all(check.get(k) for k in ('command','expectedOutput','errorMessage')), str(path))
-    except (ValueError, KeyError, TypeError, yaml.YAMLError) as ex:
+                require(all(check.get(k) for k in ('command', 'expectedOutput', 'errorMessage')), str(path))
+        if inner['name'] in ('iteam-git', 'iteam-terraform-local'):
+            require(inner.get('privileged') is False, f'{inner["name"]} deve usar privileged: false')
+        if inner['name'] == 'iteam-kubernetes':
+            require(inner.get('privileged') is True, 'iteam-kubernetes deve declarar privileged: true')
+    except (ValueError, KeyError, TypeError, StopIteration, yaml.YAMLError) as ex:
         errors.append(f'{path}: {ex}')
+
 for p in ('Dockerfile', 'compose.yaml', '.github/workflows/ci.yml', '.github/workflows/deploy.yml', 'infra/main.tf'):
-    require(not (root / 'starter' / p).exists(), f'Gabarito indevido: {p}')
-require((root / 'starter/package-lock.json').is_file(), 'Lockfile ausente')
+    require(not (root / 'starter' / p).exists(), f'Gabarito indevido em starter/: {p}')
+require((root / 'starter/package-lock.json').is_file(), 'Lockfile ausente em starter/')
+
+smoke = (root / 'modelos/SMOKE-TEST.md').read_text(encoding='utf-8')
+require('BLOCKED' in smoke, 'modelos/SMOKE-TEST.md deve preservar status BLOCKED até homologação real')
+
 if errors:
-    print('\n'.join(errors)); sys.exit(1)
-print(f'OK: 8 aulas/30h, rubrica 10, links locais, {len(labs)} ConfigMaps, starter sem gabarito.')
+    print('\n'.join(errors))
+    sys.exit(1)
+
+print(f'OK: 8 aulas/32h, rubrica 10,0, links locais, {len(labs)} ConfigMaps válidos, starter sem gabarito.')
