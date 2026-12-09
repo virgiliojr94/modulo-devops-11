@@ -2,7 +2,7 @@
 # Projeto upstream: LINUXtips / badtuxx/girus-cli (v0.6.1) — https://github.com/badtuxx/girus-cli
 # Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
 # Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
-# Modificação local (2026-12-08): correção de aspas YAML em 'dorme' (v1.1.0) e adequação dos roteiros (steps/description/tips) ao parser real do frontend Girus (LabWorkspace.tsx:renderStep), mantendo todos os validadores originais intactos (v1.2.1).
+# Modificação local (2026-12-08): correção de aspas YAML em 'dorme' (v1.1.0), adequação dos roteiros (steps/description/tips) ao parser real do frontend Girus (LabWorkspace.tsx:renderStep) (v1.2.1), e remediação dos validadores das tarefas 3 e 4 para exigir evidência real de prática e permissões exatas (v1.2.2).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -14,7 +14,7 @@ data:
   lab.yaml: |
     name: linux-comandos-basicos
     title: "Fundamentos do Linux: Navegação e Comandos Essenciais"
-    description: "Domine os comandos básicos e conceitos fundamentais do Linux necessários para operar eficientemente em ambientes de linha de comando. Este laboratório guiado explora a navegação do sistema de arquivos, manipulação de arquivos e gerenciamento de processos, fornecendo uma base sólida para administração de sistemas e operações diárias no Linux."
+    description: "Domine os comandos básicos e conceitos fundamentais do Linux necessários para operar eficientemente em ambientes de linha de comando. Este laboratório guiado explora a navegação do sistema de arquivos, manipulação de arquivos, gerenciamento de processos e permissões."
     duration: 25m
     image: "linuxtips/girus-devops:0.1"
     tasks:
@@ -22,11 +22,11 @@ data:
         description: "Compreenda a estrutura de diretórios do Linux e aprenda a navegar eficientemente pelo sistema utilizando comandos essenciais."
         steps:
           - "**Compreendendo o Sistema de Arquivos Linux:** O Linux organiza todos os arquivos em uma árvore única que começa no diretório raiz <code>/</code>. Diretórios essenciais incluem <code>/home</code> (arquivos dos usuários), <code>/etc</code> (configurações), <code>/var</code> (logs e dados variáveis), <code>/bin</code> e <code>/usr/bin</code> (executáveis) e <code>/tmp</code> (temporários)."
-          - "**Localizando-se no sistema:** verifique o caminho completo do diretório atual com <code>pwd</code>."
+          - "**Localizando-se no sistema:** verifique o caminho completo do diretório atual com <code>pwd</code> (saída esperada: caminho como <code>/root</code> ou <code>/home/...</code>)."
           - "`pwd`"
           - "**Preparando o diretório de prática em estado limpo:** remova resíduos de tentativas anteriores de <code>~/lab-practice</code>, crie o diretório e acesse-o."
           - "`cd ~ && rm -rf lab-practice && mkdir -p lab-practice && cd lab-practice && pwd`"
-          - "**Listando conteúdo:** liste os arquivos do diretório atual em formato simples e depois em formato longo incluindo arquivos ocultos (<code>-l</code> e <code>-a</code>)."
+          - "**Listando conteúdo:** liste os arquivos do diretório atual em formato longo incluindo arquivos ocultos (<code>-l</code> e <code>-a</code>)."
           - "`cd ~/lab-practice && ls -la`"
           - "**Criando os arquivos de treino:** use <code>touch</code> para criar os três arquivos vazios exigidos (<code>file1.txt</code>, <code>file2.txt</code> e <code>file3.txt</code>) dentro de <code>~/lab-practice</code> e confira o resultado com <code>ls -l</code>."
           - "`cd ~/lab-practice && touch file1.txt file2.txt file3.txt && ls -l`"
@@ -54,7 +54,7 @@ data:
         description: "Aprenda a criar, editar, copiar e manipular arquivos no Linux, entendendo os conceitos de redirecionamento e comandos para processamento de texto."
         steps:
           - "**Editores e criação de arquivo:** no Linux, editores como <code>vim</code> (modos normal e inserção: <code>i</code> insere, <code>Esc</code> sai do modo inserção, <code>:wq</code> salva e sai, <code>:q!</code> sai sem salvar) e <code>nano</code> editam arquivos interativamente. Para evitar bloqueio interativo e garantir o conteúdo inicial em <code>~/lab-practice/notes.txt</code>, execute o comando abaixo."
-          - "`cd ~/lab-practice && printf 'Minhas anotações sobre Linux:\\n1. Linux é um sistema operacional baseado em Unix\\n2. Foi criado por Linus Torvalds em 1991\\n3. O símbolo do Linux é um pinguim chamado Tux\\n' > notes.txt && cat notes.txt`"
+          - "`mkdir -p ~/lab-practice && cd ~/lab-practice && printf 'Minhas anotações sobre Linux:\\n1. Linux é um sistema operacional baseado em Unix\\n2. Foi criado por Linus Torvalds em 1991\\n3. O símbolo do Linux é um pinguim chamado Tux\\n' > notes.txt && cat notes.txt`"
           - "**Copiando e renomeando arquivos:** crie uma cópia de segurança chamada <code>notes-backup.txt</code>, teste renomeá-la com <code>mv</code> para <code>backup-1.txt</code> e restaure o nome <code>notes-backup.txt</code> exigido na validação."
           - "`cd ~/lab-practice && cp notes.txt notes-backup.txt && mv notes-backup.txt backup-1.txt && mv backup-1.txt notes-backup.txt && ls -l notes*.txt`"
           - "**Comparando arquivos idênticos:** execute <code>diff</code> entre <code>notes.txt</code> e <code>notes-backup.txt</code>; sem diferenças, a saída é vazia com código <code>0</code>."
@@ -85,16 +85,16 @@ data:
             errorMessage: "A nova linha não foi adicionada ao arquivo notes.txt."
 
       - name: "Gerenciamento de Processos"
-        description: "Compreenda como o Linux gerencia processos e aprenda a monitorar, controlar e gerenciar aplicações em execução através da linha de comando."
+        description: "Compreenda como o Linux gerencia processos e aprenda a iniciar em segundo plano, ajustar prioridade com nice, registrar PIDs e encerrar processos pela linha de comando."
         steps:
-          - "**Listando processos em execução:** cada programa ativo recebe um identificador único (PID). Execute <code>ps aux</code> para inspecionar todos os processos em execução (<code>a</code> todos os usuários, <code>u</code> formato orientado ao usuário, <code>x</code> processos sem terminal)."
-          - "`ps aux | head -n 15`"
-          - "**Iniciando um processo em segundo plano:** o operador <code>&amp;</code> inicia o comando em background, liberando o terminal. Inicie um processo de teste <code>sleep 300</code> e localize-o com <code>ps aux | grep sleep</code>."
-          - "`sleep 300 & sleep 1 && ps aux | grep '[s]leep'`"
-          - "**Ajustando prioridade com nice:** o comando <code>nice</code> inicia processos com prioridade menor (valor de niceness positivo, como <code>10</code>). Teste iniciar outro processo <code>sleep</code> com prioridade ajustada."
-          - "`nice -n 10 sleep 60 & sleep 1 && ps aux | grep '[s]leep'`"
-          - "**Encerrando processos de teste:** comandos como <code>kill PID</code>, <code>kill -9 PID</code> e <code>pkill nome</code> enviam sinais para encerrar processos. Encerre todos os processos <code>sleep</code> criados acima e confirme que nenhum permanece ativo (pré-requisito da validação)."
-          - "`pkill sleep || true; sleep 1; ps aux | grep '[s]leep' || echo 'Nenhum processo sleep ativo'`"
+          - "**Passo 1 — Preparar diretório e listar processos:** cada programa em execução recebe um identificador único (PID). Garanta que <code>~/lab-practice</code> existe e execute <code>ps aux</code> para inspecionar os processos ativos (saída esperada: cabeçalho <code>USER PID %CPU %MEM ... COMMAND</code> seguido das primeiras linhas)."
+          - "`mkdir -p ~/lab-practice && ps aux | head -n 15`"
+          - "**Passo 2 — Iniciar processo em segundo plano e registrar o PID:** o operador <code>&amp;</code> inicia o comando em background, liberando o terminal. Inicie <code>sleep 300</code>, grave o PID gerado (<code>$!</code>) em <code>~/lab-practice/sleep-pid.txt</code> e confirme que ele está ativo com <code>ps</code> (saída esperada: linha com o PID e o comando <code>sleep 300</code>)."
+          - '`sleep 300 >/dev/null 2>&1 & echo $! > ~/lab-practice/sleep-pid.txt && ps -o pid,comm,args -p "$(cat ~/lab-practice/sleep-pid.txt)"`'
+          - "**Passo 3 — Ajustar prioridade com nice e registrar evidência:** o comando <code>nice -n 10</code> inicia um processo com prioridade menor (valor de niceness <code>10</code>). Inicie <code>sleep 60</code> com <code>nice</code>, capture PID, niceness (<code>NI</code>) e comando e salve em <code>~/lab-practice/processos-nice.txt</code> (saída esperada: linha contendo o PID, <code>10</code> e <code>sleep</code>)."
+          - '`nice -n 10 sleep 60 >/dev/null 2>&1 & NICE_PID=$! && sleep 1 && ps -o pid,ni,comm -p "$NICE_PID" | tee ~/lab-practice/processos-nice.txt`'
+          - "**Passo 4 — Encerrar os processos sleep de teste:** use <code>pkill -x sleep</code> para enviar o sinal <code>SIGTERM</code> aos processos <code>sleep</code> criados e confirme que nenhum permanece ativo antes de validar a tarefa (saída esperada: <code>Nenhum processo sleep ativo</code>)."
+          - "`pkill -x sleep || true; sleep 1; ps aux | grep '[s]leep' || echo 'Nenhum processo sleep ativo'`"
         tips:
           - type: "tip"
             title: "Monitoramento interativo com top e htop"
@@ -105,23 +105,29 @@ data:
           - type: "warning"
             title: "Uso do kill -9"
             content: "Prefira `kill PID` (SIGTERM) antes de recorrer a `kill -9 PID` (SIGKILL), pois o SIGKILL encerra o processo sem chance de liberar recursos."
+          - type: "warning"
+            title: "Recuperação caso um processo sleep continue ativo"
+            content: "Se a validação informar que ainda há `sleep` ativo, execute `pkill -x sleep` (ou `pkill -9 -x sleep`) e confirme com `ps aux | grep '[s]leep'`. Se algum arquivo de evidência estiver ausente, reexecute os Passos 1 a 4."
         validation:
-          - command: "ps aux | grep -v grep | grep -q sleep || echo 'ok'"
+          - command: "test -s lab-practice/sleep-pid.txt && grep -Eq '^[0-9]+$' lab-practice/sleep-pid.txt && echo 'ok'"
             expectedOutput: "ok"
-            errorMessage: "O processo sleep não foi encerrado corretamente."
-          - command: "command -v htop &>/dev/null || echo 'instale htop'; echo 'ok'"
+            errorMessage: "O arquivo ~/lab-practice/sleep-pid.txt com o PID do processo sleep não foi gerado."
+          - command: "test -s lab-practice/processos-nice.txt && grep -qE '[[:space:]]10[[:space:]]+sleep' lab-practice/processos-nice.txt && echo 'ok'"
             expectedOutput: "ok"
-            errorMessage: "O comando htop não está disponível."
+            errorMessage: "A evidência de prioridade nice (valor 10) em ~/lab-practice/processos-nice.txt não foi registrada."
+          - command: "! ps aux | grep -q '[s]leep' && echo 'ok'"
+            expectedOutput: "ok"
+            errorMessage: "Ainda existe processo sleep ativo; encerre-o com pkill -x sleep antes de validar."
 
       - name: "Gerenciamento de Permissões Básicas"
-        description: "Entenda o sistema de permissões do Linux e aprenda a controlar o acesso a arquivos e diretórios de forma segura e eficiente."
+        description: "Entenda o sistema de permissões do Linux e aprenda a controlar o acesso a arquivos e diretórios com chmod de forma segura e verificável."
         steps:
           - "**Sistema de permissões:** no Linux, cada arquivo e diretório define permissões de leitura (<code>r=4</code>), escrita (<code>w=2</code>) e execução (<code>x=1</code>) para proprietário (<code>u</code>), grupo (<code>g</code>) e outros (<code>o</code>), visíveis com <code>ls -l</code>."
-          - "**Criando o arquivo de teste de permissões:** dentro de <code>~/lab-practice</code>, crie <code>perm_test.txt</code> e observe suas permissões padrão."
-          - "`cd ~/lab-practice && echo 'Arquivo de teste para permissões' > perm_test.txt && ls -l perm_test.txt`"
-          - "**Aplicando permissões octais com chmod:** configure <code>perm_test.txt</code> com permissão <code>644</code> (<code>rw-r--r--</code>: leitura/escrita para o dono e leitura para grupo e outros) e confirme com <code>ls -l</code>."
+          - "**Criando o arquivo de teste de permissões:** garanta a existência de <code>~/lab-practice</code>, crie <code>perm_test.txt</code> com <code>printf</code> e observe suas permissões iniciais."
+          - "`mkdir -p ~/lab-practice && cd ~/lab-practice && printf 'Arquivo de teste para permissoes\\n' > perm_test.txt && ls -l perm_test.txt`"
+          - "**Aplicando permissões octais com chmod:** configure <code>perm_test.txt</code> com permissão exata <code>644</code> (<code>-rw-r--r--</code>: leitura/escrita para o dono e leitura para grupo e outros) e confirme com <code>ls -l</code>."
           - "`cd ~/lab-practice && chmod 644 perm_test.txt && ls -l perm_test.txt`"
-          - "**Criando e protegendo um diretório:** crie <code>test_dir</code> dentro de <code>~/lab-practice</code>, aplique permissão recursiva <code>750</code> (<code>rwxr-x---</code>) com <code>chmod -R 750 test_dir</code> e confirme o resultado com <code>ls -ld</code>."
+          - "**Criando e protegendo um diretório:** crie <code>test_dir</code> dentro de <code>~/lab-practice</code>, aplique permissão recursiva <code>750</code> (<code>drwxr-x---</code>) com <code>chmod -R 750 test_dir</code> e confirme o resultado com <code>ls -ld</code>."
           - "`cd ~/lab-practice && mkdir -p test_dir && chmod -R 750 test_dir && ls -ld test_dir`"
         tips:
           - type: "info"
@@ -133,10 +139,13 @@ data:
           - type: "tip"
             title: "Alteração de proprietário e grupo"
             content: "Comandos como `chown usuario:grupo arquivo` e `chgrp grupo arquivo` alteram posse e geralmente exigem privilégios elevados (`sudo`)."
+          - type: "tip"
+            title: "Limpeza após concluir e validar"
+            content: "**Atenção:** execute a limpeza **somente depois** de clicar em **Validar Tarefa** e receber a aprovação. Para remover o diretório de prática: `rm -rf ~/lab-practice`."
         validation:
-          - command: "test -f lab-practice/perm_test.txt && echo 'ok'"
+          - command: "test -f lab-practice/perm_test.txt && test \"$(stat -c '%a' lab-practice/perm_test.txt)\" = \"644\" && echo 'ok'"
             expectedOutput: "ok"
-            errorMessage: "O arquivo perm_test.txt não foi criado corretamente."
-          - command: "test -d lab-practice/test_dir && echo 'ok'"
+            errorMessage: "O arquivo ~/lab-practice/perm_test.txt não existe ou não está com permissão 644."
+          - command: "test -d lab-practice/test_dir && test \"$(stat -c '%a' lab-practice/test_dir)\" = \"750\" && echo 'ok'"
             expectedOutput: "ok"
-            errorMessage: "O diretório test_dir não foi criado corretamente."
+            errorMessage: "O diretório ~/lab-practice/test_dir não existe ou não está com permissão 750."
