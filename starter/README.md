@@ -23,3 +23,6 @@ Em outro terminal do mesmo lab, use `curl -f http://localhost:5173/`. Se Node n�
 
 ## O que falta construir
 Dockerfile, Compose, script de ambiente, CI, CD, Terraform e runbook são sua atividade. Consulte a trilha no repositório do curso. Não remova os testes fornecidos.
+
+## Uso de IA
+Preserve [AGENTS.md](AGENTS.md), CLAUDE.md, GEMINI.md e .github/copilot-instructions.md ao copiar ou versionar o projeto. O AGENTS.md contém o protocolo de tutoria socrática: utilize a IA para entender, diagnosticar e revisar suas tentativas, sem delegar a solução avaliada. Caso a ferramenta não descubra as instruções automaticamente, compartilhe o AGENTS.md no início do chat. O protocolo é uma orientação pública; cabe a você compreender, implementar e demonstrar cada marco.

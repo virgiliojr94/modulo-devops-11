@@ -29,3 +29,6 @@ Crie um repositório vazio no GitHub, por exemplo `devops-status-SEUNOME` (visib
 
 ## Critério de encerramento
 Mostre seu site, seu PR vermelho e verde, a execução do container e a evidência de diagnóstico. Reproduza um comando escolhido pelo professor e explique o que mudou. A qualidade da aparência não é critério. Não envie um gabarito ou só prints: o código e a execução são essenciais.
+
+## Assistência por inteligência artificial
+É permitido pedir explicações, ajuda de diagnóstico, referências oficiais e revisão de uma tentativa própria. Preserve o [protocolo de tutoria](starter/AGENTS.md) ao copiar o starter; se o chat não o carregar, forneça o conteúdo do arquivo. Use as pistas para construir e testar sua solução, sem delegar a implementação dos marcos nem fabricar evidências. A prática guiada no Girus continua permitindo os comandos apresentados no roteiro. Esta orientação não altera a rubrica nem os requisitos de entrega.

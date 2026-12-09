@@ -1,5 +1,8 @@
 # Changelog
 
+## Não lançado
+- Protocolo público de tutoria socrática no starter, adaptadores de agentes e casos de avaliação comportamental (Issue #9); homologação multiplataforma pendente. Sem alterações nos laboratórios ou no código avaliativo.
+
 ## 1.2.2 — 2026-12-08
 - Remediação integral e homologação funcional dos **11 laboratórios** do Módulo 11 (Issue #7), resolvendo todos os impedimentos identificados na auditoria cega da `v1.2.1` (`BLACK_BOX_AUDIT.md`) e nas evidências adicionais de Windows/WSL2.
 - **Git e Linux (`iteam-git`, `linux-comandos-basicos`)**: eliminado bloqueio de paginador com `git --no-pager log` + orientação de saída `q`; corrigido falso positivo inicial na Tarefa 3 de `linux-comandos-basicos` (exigindo evidência real de `sleep-pid.txt`, `nice -n 10` e encerramento dos processos) e fortalecida a Tarefa 4 validando permissões octais `644`/`750` via `stat`.

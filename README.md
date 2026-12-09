@@ -48,3 +48,6 @@ Um único repositório por aluno ou dupla, conforme orientação em sala. Um PR 
 [Guia de preparação](PROFESSOR.md) · [Mapa de fidelidade](FONTES.md) · [Laboratórios próprios](girus/README.md) · [Validação local](scripts/README.md).
 
 Girus é um projeto da LINUXtips. Este material didático é independente e não representa documentação oficial do Girus.
+
+## Uso de IA na atividade integradora
+A IA é permitida como tutora: conceitos, diagnóstico, pistas graduais e revisão de tentativas próprias. A autoria e as evidências permanecem com o estudante. Ao copiar o starter, preserve também [starter/AGENTS.md](starter/AGENTS.md) e os adaptadores de contexto. Em chats que não carregam instruções do repositório, forneça explicitamente o AGENTS.md. Nos laboratórios guiados, siga os comandos do roteiro; na atividade independente, construa a própria solução. As instruções não garantem que toda ferramenta seguirá o protocolo.
