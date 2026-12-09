@@ -29,8 +29,13 @@ SETUP_SH = ROOT / 'setup.sh'
 ALL_LAB_IDS = [
     'iteam-git',
     'linux-comandos-basicos',
+    'docker-fundamentos',
+    'docker-fundamentos-redes',
+    'docker-volumes',
+    'docker-compose',
     'iteam-ci-local',
     'iteam-terraform-local',
+    'kubernetes-fundamentos',
     'iteam-kubernetes',
     'iteam-observabilidade',
 ]
@@ -38,8 +43,13 @@ ALL_LAB_IDS = [
 ALL_CONFIGMAPS = [
     'iteam-git-lab',
     'linux-comandos-basicos-lab',
+    'docker-fundamentos-lab',
+    'docker-fundamentos-redes-lab',
+    'docker-volumes-lab',
+    'docker-compose-lab',
     'iteam-ci-local-lab',
     'iteam-terraform-local-lab',
+    'kubernetes-fundamentos-lab',
     'iteam-kubernetes-lab',
     'iteam-observabilidade-lab',
 ]
@@ -72,11 +82,28 @@ def build_mock_env(tmp_path: Path, **overrides):
         'create_cluster_rc': 0,
         'kind_installed': True,
         'kubectl_installed': True,
-        'kind_clusters': ['girus'],
-        'contexts': ['kind-girus'],
+        'kind_clusters': ['girus', 'iteam-k8s-lab'],
+        'contexts': ['kind-girus', 'kind-iteam-k8s-lab'],
         'current_context': 'kind-girus',
         'girus_ns_exists': True,
         'backend_exists': True,
+        'frontend_exists': True,
+        'girus_base_resources_exists': True,
+        'iteam_k8s_create_rc': 0,
+        'iteam_k8s_node_ready': True,
+        'iteam_k8s_has_girus_ns': False,
+        'iteam_k8s_node_ip': '172.18.0.3',
+        'lab_test_user_ns_exists': True,
+        'admin_crb_exists': False,
+        'lab_kubeconfig_secret_data': '',
+        'applied_manifests': [],
+        'recovered_backend_yaml': '',
+        'recovered_frontend_yaml': '',
+        'deleted_resources': [],
+        'coredns_corefile_girus': '.:53 {\n    forward . /etc/resolv.conf\n}',
+        'coredns_corefile_lab': '.:53 {\n    forward . /etc/resolv.conf\n}',
+        'coredns_restarted': [],
+        'proc_version': 'Linux version 6.8.0-generic',
         'rollout_status_rc': 0,
         'applied_cms': [],
         'loaded_templates': list(ALL_LAB_IDS),
@@ -93,11 +120,13 @@ def build_mock_env(tmp_path: Path, **overrides):
     }
     state.update(overrides)
     state_file.write_text(json.dumps(state), encoding='utf-8')
+    proc_version_file = tmp_path / 'proc_version'
+    proc_version_file.write_text(state['proc_version'], encoding='utf-8')
 
     for util in (
         'bash', 'sh', 'awk', 'grep', 'sed', 'tr', 'wc', 'head', 'cat',
         'mktemp', 'mkdir', 'rm', 'cp', 'df', 'dirname', 'env', 'printf',
-        'test', 'nohup', 'sleep', 'ps', 'kill', 'python3',
+        'test', 'nohup', 'setsid', 'sleep', 'ps', 'kill', 'python3',
     ):
         found = shutil.which(util)
         if found and not (bin_dir / util).exists():
@@ -185,6 +214,9 @@ with open(sf + '.lock', 'a+') as lk:
             sys.exit(s['create_cluster_rc'])
         s['girus_ns_exists'] = True
         s['backend_exists'] = True
+        s['frontend_exists'] = True
+        s['girus_base_resources_exists'] = True
+        s['admin_crb_exists'] = True
         if '--skip-port-forward' in args:
             s['api_up'] = False
             s['ui_up'] = False
@@ -197,26 +229,73 @@ sys.exit(0)
     write_executable(
         staging_dir / 'kind',
         f"""#!/usr/bin/env python3
-import fcntl, json, sys
+import fcntl, json, os, sys
 sf = {str(state_file)!r}
 lf = {str(log_file)!r}
 args = sys.argv[1:]
 with open(lf, 'a') as f:
     f.write('kind ' + ' '.join(args) + '\\n')
+
+def save_state(obj):
+    tmp = f'{{sf}}.{{os.getpid()}}.tmp'
+    with open(tmp, 'w') as fh:
+        fh.write(json.dumps(obj))
+    os.replace(tmp, sf)
+
 with open(sf + '.lock', 'a+') as lk:
-    fcntl.flock(lk.fileno(), fcntl.LOCK_SH)
+    fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
     s = json.loads(open(sf).read())
-if args[:2] == ['get', 'clusters']:
-    for c in s['kind_clusters']:
-        print(c)
-    sys.exit(0)
+    if args[:2] == ['get', 'clusters']:
+        for c in s['kind_clusters']:
+            print(c)
+        sys.exit(0)
+    if args[:2] == ['create', 'cluster'] and '--name' in args:
+        cname = args[args.index('--name') + 1]
+        ctx = f'kind-{{cname}}'
+        if cname not in s['kind_clusters']:
+            s['kind_clusters'].append(cname)
+        if ctx not in s['contexts']:
+            s['contexts'].append(ctx)
+        s['current_context'] = ctx
+        if cname == 'iteam-k8s-lab' and s.get('iteam_k8s_create_rc', 0) != 0:
+            save_state(s)
+            sys.stderr.write('ERROR: simulated kind create cluster failure\\n')
+            sys.exit(s['iteam_k8s_create_rc'])
+        save_state(s)
+        print(f'Cluster "{{cname}}" created')
+        sys.exit(0)
+    if args[:2] == ['get', 'kubeconfig'] and '--name' in args:
+        cname = args[args.index('--name') + 1]
+        if cname not in s['kind_clusters']:
+            sys.exit(1)
+        host = f'{{cname}}-control-plane' if '--internal' in args else '127.0.0.1'
+        print(f'''apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    certificate-authority-data: ZHVtbXktY2E=
+    server: https://{{host}}:6443
+  name: kind-{{cname}}
+contexts:
+- context:
+    cluster: kind-{{cname}}
+    user: kind-{{cname}}
+  name: kind-{{cname}}
+current-context: kind-{{cname}}
+users:
+- name: kind-{{cname}}
+  user:
+    client-certificate-data: ZHVtbXktY2VydA==
+    client-key-data: ZHVtbXkta2V5
+''')
+        sys.exit(0)
 sys.exit(1)
 """,
     )
     write_executable(
         staging_dir / 'kubectl',
         f"""#!/usr/bin/env python3
-import fcntl, json, os, re, sys, time
+import base64, fcntl, json, os, re, sys, time
 sf = {str(state_file)!r}
 lf = {str(log_file)!r}
 lockf = sf + '.lock'
@@ -229,6 +308,10 @@ def save_state(obj):
     with open(tmp, 'w') as fh:
         fh.write(json.dumps(obj))
     os.replace(tmp, sf)
+
+stdin_text = ''
+if len(args) >= 5 and args[2:4] == ['apply', '-f'] and args[4] == '-':
+    stdin_text = sys.stdin.read()
 
 stay_alive = 0
 with open(lockf, 'a+') as lk:
@@ -255,19 +338,143 @@ with open(lockf, 'a+') as lk:
         print(f'Switched to context "{{target}}".')
         sys.exit(0)
 
-    if len(args) < 3 or args[0] != '--context' or args[1] != 'kind-girus':
-        sys.stderr.write(f'ERROR: missing explicit --context kind-girus in {{args}}\\n')
+    if len(args) < 3 or args[0] != '--context' or args[1] not in ('kind-girus', 'kind-iteam-k8s-lab'):
+        sys.stderr.write(f'ERROR: missing or invalid explicit --context in {{args}}\\n')
         sys.exit(98)
 
+    ctx = args[1]
     rest = args[2:]
+
+    if ctx == 'kind-iteam-k8s-lab':
+        if rest[:2] == ['get', 'namespace'] and rest[2] == 'girus':
+            sys.exit(0 if s.get('iteam_k8s_has_girus_ns') else 1)
+
+        if rest[:1] == ['wait'] and '--for=condition=Ready' in rest:
+            sys.exit(0 if s.get('iteam_k8s_node_ready', True) else 1)
+
+        if rest[:2] == ['get', 'nodes']:
+            print(s.get('iteam_k8s_node_ip', '172.18.0.3'))
+            sys.exit(0)
+
+        if rest[:3] == ['get', 'configmap', 'coredns']:
+            cf = s.get('coredns_corefile_lab', '')
+            if '-o' in rest and 'jsonpath={{.data.Corefile}}' in rest:
+                print(cf)
+                sys.exit(0)
+            if '-o' in rest and 'yaml' in rest:
+                indented = '\\n'.join('    ' + ln for ln in cf.splitlines())
+                print(f'apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: coredns\\n  namespace: kube-system\\ndata:\\n  Corefile: |\\n{{indented}}')
+                sys.exit(0)
+
+        if rest[:2] == ['apply', '-f'] and rest[2] == '-':
+            text = stdin_text
+            m_cf = re.search(r'Corefile:\\s*\\|\\n((?:    .*\\n?)+)', text)
+            if m_cf:
+                lines = [ln[4:] if ln.startswith('    ') else ln for ln in m_cf.group(1).splitlines()]
+                s['coredns_corefile_lab'] = '\\n'.join(lines).strip()
+                save_state(s)
+            print('configmap/coredns configured')
+            sys.exit(0)
+
+        if rest[:2] == ['rollout', 'restart'] and 'deployment/coredns' in rest:
+            s.setdefault('coredns_restarted', []).append(ctx)
+            save_state(s)
+            print('deployment.apps/coredns restarted')
+            sys.exit(0)
+
+        if rest[:2] == ['rollout', 'status'] and 'deployment/coredns' in rest:
+            print('deployment "coredns" successfully rolled out')
+            sys.exit(0)
+
+        sys.stderr.write(f'ERROR: unexpected command on kind-iteam-k8s-lab: {{rest}}\\n')
+        sys.exit(1)
+
     if rest[:2] == ['get', 'namespace'] and rest[2] == 'girus':
         sys.exit(0 if s['girus_ns_exists'] else 1)
 
-    if rest[:2] == ['get', 'deployment'] and rest[2] == 'girus-backend':
+    if rest[:2] == ['get', 'namespace'] and rest[2] == 'lab-test-user':
+        sys.exit(0 if s.get('lab_test_user_ns_exists', True) else 1)
+
+    if rest[:3] == ['create', 'namespace', 'lab-test-user'] and '--dry-run=client' in rest:
+        print('apiVersion: v1\\nkind: Namespace\\nmetadata:\\n  name: lab-test-user')
+        sys.exit(0)
+
+    if rest[:3] == ['get', 'deployment', 'girus-backend']:
         sys.exit(0 if s['backend_exists'] else 1)
+
+    if rest[:3] == ['get', 'deployment', 'girus-frontend']:
+        sys.exit(0 if s.get('frontend_exists', True) else 1)
+
+    if rest[:3] == ['get', 'service', 'girus-backend']:
+        sys.exit(0 if s.get('girus_base_resources_exists', True) else 1)
+
+    if rest[:3] == ['get', 'configmap', 'girus-config']:
+        sys.exit(0 if s.get('girus_base_resources_exists', True) else 1)
+
+    if rest[:3] == ['get', 'clusterrolebinding', 'lab-test-user-admin-access']:
+        sys.exit(0 if s.get('admin_crb_exists', False) else 1)
+
+    if rest[:3] == ['delete', 'clusterrolebinding', 'lab-test-user-admin-access']:
+        s['admin_crb_exists'] = False
+        s.setdefault('deleted_resources', []).append('clusterrolebinding/lab-test-user-admin-access')
+        save_state(s)
+        print('clusterrolebinding.rbac.authorization.k8s.io "lab-test-user-admin-access" deleted')
+        sys.exit(0)
+
+    if rest[:4] == ['create', 'secret', 'generic', 'iteam-k8s-lab-kubeconfig']:
+        from_arg = next((a for a in rest if a.startswith('--from-file=config=')), '')
+        if not from_arg:
+            sys.exit(1)
+        src_path = from_arg.split('=', 2)[2]
+        raw_bytes = open(src_path, 'rb').read()
+        b64 = base64.b64encode(raw_bytes).decode('ascii')
+        print(f'apiVersion: v1\\nkind: Secret\\nmetadata:\\n  name: iteam-k8s-lab-kubeconfig\\n  namespace: lab-test-user\\ndata:\\n  config: {{b64}}')
+        sys.exit(0)
+
+    if rest[:3] == ['get', 'configmap', 'coredns']:
+        cf = s.get('coredns_corefile_girus', '')
+        if '-o' in rest and 'jsonpath={{.data.Corefile}}' in rest:
+            print(cf)
+            sys.exit(0)
+        if '-o' in rest and 'yaml' in rest:
+            indented = '\\n'.join('    ' + ln for ln in cf.splitlines())
+            print(f'apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: coredns\\n  namespace: kube-system\\ndata:\\n  Corefile: |\\n{{indented}}')
+            sys.exit(0)
 
     if rest[:2] == ['apply', '-f']:
         fpath = rest[2]
+        if fpath == '-':
+            text = stdin_text
+            docs = [d.strip() for d in re.split(r'^---\\s*$', text, flags=re.M) if d.strip()]
+            for doc in docs:
+                mk = re.search(r'^kind:\\s*(\\S+)', doc, re.M)
+                mn = re.search(r'^  name:\\s*(\\S+)', doc, re.M)
+                mns = re.search(r'^  namespace:\\s*(\\S+)', doc, re.M)
+                kind = mk.group(1) if mk else ''
+                name = mn.group(1) if mn else ''
+                ns = mns.group(1) if mns else ''
+                s.setdefault('applied_manifests', []).append([kind, name, ns])
+                if kind == 'Deployment' and name == 'girus-backend':
+                    s['backend_exists'] = True
+                    s['recovered_backend_yaml'] = doc
+                elif kind == 'Deployment' and name == 'girus-frontend':
+                    s['frontend_exists'] = True
+                    s['recovered_frontend_yaml'] = doc
+                elif kind == 'Namespace' and name == 'lab-test-user':
+                    s['lab_test_user_ns_exists'] = True
+                elif kind == 'Secret' and name == 'iteam-k8s-lab-kubeconfig':
+                    mb = re.search(r'^  config:\\s*(\\S+)', doc, re.M)
+                    if mb:
+                        s['lab_kubeconfig_secret_data'] = base64.b64decode(mb.group(1)).decode('utf-8')
+                elif kind == 'ConfigMap' and name == 'coredns':
+                    m_cf = re.search(r'Corefile:\\s*\\|\\n((?:    .*\\n?)+)', doc)
+                    if m_cf:
+                        lines = [ln[4:] if ln.startswith('    ') else ln for ln in m_cf.group(1).splitlines()]
+                        s['coredns_corefile_girus'] = '\\n'.join(lines).strip()
+            save_state(s)
+            print('applied stdin manifests')
+            sys.exit(0)
+
         text = open(fpath, encoding='utf-8').read()
         m = re.search(r'^  name:\\s*(\\S+)', text, re.M)
         if not m:
@@ -280,16 +487,19 @@ with open(lockf, 'a+') as lk:
         sys.exit(0)
 
     if rest[:2] == ['rollout', 'restart']:
-        s['api_up'] = False
+        if 'deployment/coredns' in rest:
+            s.setdefault('coredns_restarted', []).append(ctx)
+        else:
+            s['api_up'] = False
         save_state(s)
-        print('deployment.apps/girus-backend restarted')
+        print('restarted')
         sys.exit(0)
 
     if rest[:2] == ['rollout', 'status']:
         if s['rollout_status_rc'] != 0:
             sys.stderr.write('error: timed out waiting for the condition\\n')
             sys.exit(s['rollout_status_rc'])
-        print('deployment "girus-backend" successfully rolled out')
+        print('deployment successfully rolled out')
         sys.exit(0)
 
     if rest[:2] == ['get', 'configmap']:
@@ -412,6 +622,7 @@ sys.exit(0)
         'TMPDIR': str(tmp_path),
         'GIRUS_HEALTH_RETRIES': '10',
         'GIRUS_HEALTH_INTERVAL': '0.05',
+        'PROC_VERSION_FILE': str(proc_version_file),
     }
     return env, log_file, state_file
 
@@ -527,7 +738,10 @@ class TestSetupScript(unittest.TestCase):
             self.assertIn(f'kubectl config use-context {orig_ctx}', log)
             for line in log.splitlines():
                 if line.startswith('kubectl ') and not line.startswith('kubectl config '):
-                    self.assertIn('--context kind-girus', line)
+                    self.assertTrue(
+                        '--context kind-girus' in line or '--context kind-iteam-k8s-lab' in line,
+                        msg=f'Unexpected kubectl context in: {line}',
+                    )
 
         # 2. Falha no girus create cluster após alterar contexto: trap EXIT deve restaurar contexto
         with tempfile.TemporaryDirectory() as tmp:
@@ -712,7 +926,7 @@ class TestSetupScript(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env, log_file, _ = build_mock_env(
                 Path(tmp),
-                contexts=['arn:aws:eks:us-east-1:123:cluster/prod', 'kind-girus'],
+                contexts=['arn:aws:eks:us-east-1:123:cluster/prod', 'kind-girus', 'kind-iteam-k8s-lab'],
                 current_context='arn:aws:eks:us-east-1:123:cluster/prod',
             )
             rc, out, err = run_setup(env)
@@ -774,6 +988,176 @@ class TestSetupScript(unittest.TestCase):
             self.assertEqual(rc, 0, msg=f'{out}\n{err}')
             self.assertIn('linux/amd64', err)
             self.assertIn('arm64', err)
+
+    def test_recovery_after_girus_stop(self):
+        orig_ctx = 'arn:aws:eks:us-east-1:123:cluster/prod'
+        # 1. Both deployments missing (post girus stop) while girus-config/service exist
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(
+                Path(tmp),
+                contexts=[orig_ctx, 'kind-girus', 'kind-iteam-k8s-lab'],
+                current_context=orig_ctx,
+                backend_exists=False,
+                frontend_exists=False,
+                girus_base_resources_exists=True,
+                api_up=False,
+                ui_up=False,
+            )
+            rc, out, err = run_setup(env)
+            self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
+            self.assertIn("cenário pós 'girus stop'", out)
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertEqual(state['current_context'], orig_ctx)
+            self.assertTrue(state['backend_exists'])
+            self.assertTrue(state['frontend_exists'])
+            self.assertEqual(sorted(state['applied_cms']), sorted(ALL_CONFIGMAPS))
+            self.assertIn('serviceAccountName: girus-sa', state['recovered_backend_yaml'])
+            self.assertIn('LAB_DEFAULT_IMAGE', state['recovered_backend_yaml'])
+            self.assertIn('GIN_MODE', state['recovered_backend_yaml'])
+            self.assertIn('config-volume', state['recovered_backend_yaml'])
+            self.assertIn('nginx-config', state['recovered_frontend_yaml'])
+
+        # 2. Partial stop (only frontend missing)
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(
+                Path(tmp),
+                backend_exists=True,
+                frontend_exists=False,
+                girus_base_resources_exists=True,
+                ui_up=False,
+            )
+            rc, out, err = run_setup(env)
+            self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertTrue(state['frontend_exists'])
+
+        # 3. Fail-closed when deployments AND base resources are missing (not a Girus cluster)
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(
+                Path(tmp),
+                backend_exists=False,
+                frontend_exists=False,
+                girus_base_resources_exists=False,
+            )
+            rc, _, err = run_setup(env)
+            self.assertNotEqual(rc, 0)
+            self.assertIn('recursos base', err)
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertFalse(state['backend_exists'])
+
+    def test_isolated_k8s_lab_cluster_rbac_and_failure_context_restore(self):
+        orig_ctx = 'arn:aws:eks:us-east-1:123:cluster/prod'
+        with tempfile.TemporaryDirectory() as tmp:
+            env, log_file, state_file = build_mock_env(
+                Path(tmp),
+                kind_clusters=['girus'],
+                contexts=[orig_ctx, 'kind-girus'],
+                current_context=orig_ctx,
+                admin_crb_exists=True,
+                iteam_k8s_node_ip='172.18.0.5',
+            )
+            rc, out, err = run_setup(env)
+            self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertEqual(state['current_context'], orig_ctx)
+            self.assertIn('iteam-k8s-lab', state['kind_clusters'])
+            self.assertFalse(state['admin_crb_exists'])
+            self.assertIn('clusterrolebinding/lab-test-user-admin-access', state['deleted_resources'])
+            self.assertIn('https://172.18.0.5:6443', state['lab_kubeconfig_secret_data'])
+            self.assertNotIn('iteam-k8s-lab-control-plane', state['lab_kubeconfig_secret_data'])
+            applied = state['applied_manifests']
+            self.assertIn(['Role', 'iteam-k8s-lab-kubeconfig-reader', 'lab-test-user'], applied)
+            self.assertIn(['RoleBinding', 'iteam-k8s-lab-kubeconfig-reader', 'lab-test-user'], applied)
+            log = log_file.read_text(encoding='utf-8')
+            self.assertIn('kind create cluster --name iteam-k8s-lab', log)
+            self.assertIn('kind get kubeconfig --name iteam-k8s-lab --internal', log)
+
+        # Failure creating iteam-k8s-lab must still restore ORIG_CONTEXT via trap EXIT
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(
+                Path(tmp),
+                kind_clusters=['girus'],
+                contexts=[orig_ctx, 'kind-girus'],
+                current_context=orig_ctx,
+                iteam_k8s_create_rc=1,
+            )
+            rc, _, _ = run_setup(env)
+            self.assertNotEqual(rc, 0)
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertEqual(state['current_context'], orig_ctx)
+
+    def test_port_forward_persists_after_setup_exits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env, _, _ = build_mock_env(
+                tmp_path,
+                api_up=False,
+                ui_up=False,
+                pf_stay_alive_secs=15,
+            )
+            pids = []
+            try:
+                proc = subprocess.run(
+                    [str(SETUP_SH)],
+                    cwd=str(ROOT),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    capture_output=True,
+                    start_new_session=True,
+                )
+                self.assertEqual(proc.returncode, 0, msg=f'stdout={proc.stdout}\nstderr={proc.stderr}')
+                for name in ('setup-pf-backend.pid', 'setup-pf-frontend.pid'):
+                    pid_file = tmp_path / '.girus' / name
+                    self.assertTrue(pid_file.is_file(), msg=f'Missing {name}')
+                    pid = int(pid_file.read_text(encoding='utf-8').strip())
+                    pids.append(pid)
+                    os.kill(pid, 0)
+                    if shutil.which('setsid'):
+                        self.assertNotEqual(os.getsid(pid), os.getsid(os.getpid()))
+            finally:
+                for pid in pids:
+                    try:
+                        os.kill(pid, 15)
+                    except ProcessLookupError:
+                        pass
+
+    def test_wsl2_coredns_diagnostics_and_upstream_validation(self):
+        # 1. WSL2 warning + tip without GIRUS_COREDNS_UPSTREAM
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(
+                Path(tmp),
+                proc_version='Linux version 5.15.153.1-microsoft-standard-WSL2',
+            )
+            rc, out, err = run_setup(env)
+            self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
+            self.assertIn('WSL2 detectado', err)
+            self.assertIn('GIRUS_COREDNS_UPSTREAM="1.1.1.1 8.8.8.8"', out)
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertIn('/etc/resolv.conf', state['coredns_corefile_girus'])
+            self.assertEqual(state['coredns_restarted'], [])
+
+        # 2. Valid GIRUS_COREDNS_UPSTREAM patches CoreDNS on both clusters
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, state_file = build_mock_env(Path(tmp))
+            env['GIRUS_COREDNS_UPSTREAM'] = '1.1.1.1 8.8.8.8'
+            rc, out, err = run_setup(env)
+            self.assertEqual(rc, 0, msg=f'stdout={out}\nstderr={err}')
+            state = json.loads(state_file.read_text(encoding='utf-8'))
+            self.assertIn('forward . 1.1.1.1 8.8.8.8', state['coredns_corefile_girus'])
+            self.assertIn('forward . 1.1.1.1 8.8.8.8', state['coredns_corefile_lab'])
+            self.assertEqual(sorted(state['coredns_restarted']), ['kind-girus', 'kind-iteam-k8s-lab'])
+
+        # 3. Invalid GIRUS_COREDNS_UPSTREAM values are safely rejected
+        for bad_val in ('1.1.1.1; rm -rf /', '999.1.1.1', 'dns.google', '   '):
+            with self.subTest(bad_val=bad_val):
+                with tempfile.TemporaryDirectory() as tmp:
+                    env, log_file, _ = build_mock_env(Path(tmp))
+                    env['GIRUS_COREDNS_UPSTREAM'] = bad_val
+                    rc, _, err = run_setup(env)
+                    self.assertNotEqual(rc, 0)
+                    self.assertIn('GIRUS_COREDNS_UPSTREAM', err)
+                    self.assertEqual(log_file.read_text(encoding='utf-8'), '')
 
 
 if __name__ == '__main__':

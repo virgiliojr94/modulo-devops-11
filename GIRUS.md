@@ -5,9 +5,11 @@ Documentação oficial ativa: [portal](https://girus.io/), [CLI e plataforma](ht
 ## Preparação no host
 Docker funcional, Linux/macOS ou Windows com WSL2 e integração do Docker. O portal recomenda pelo menos 4 GB de RAM e 5 GB de disco; reserve espaço adicional (recomendado >= 15 GB livres) para imagens de laboratório e camadas Docker-in-Docker. Use ambiente dedicado, nunca servidores ou clusters compartilhados de produção.
 
-> **Caminho rápido recomendado (alunos):** execute `./setup.sh` na raiz do repositório (veja [setup.sh](setup.sh), referência de compatibilidade **Girus CLI `v0.6.1`**, sem atualizar automaticamente instalações existentes). O script verifica SO, arquitetura e pré-requisitos, solicita autorização antes de instalar o Girus quando ausente, cria (`--skip-port-forward`) ou reutiliza o cluster dedicado `kind-girus` preservando o contexto original do `kubectl`, importa os seis `ConfigMap`s do módulo, configura acesso local em `127.0.0.1` (`8000` e `8080`) sem encerrar processos de terceiros e valida efetivamente a API, a interface web e os seis laboratórios antes de declarar conclusão.
+> **Caminho rápido recomendado (alunos):** execute `./setup.sh` na raiz do repositório (veja [setup.sh](setup.sh), referência de compatibilidade **Girus CLI `v0.6.1`**, sem atualizar automaticamente instalações existentes). O script verifica SO, arquitetura e pré-requisitos, solicita autorização antes de instalar o Girus quando ausente, cria (`--skip-port-forward`) ou reutiliza o cluster dedicado `kind-girus` (recuperando automaticamente os deployments oficiais após `girus stop`), provisiona o cluster Kubernetes isolado `kind-iteam-k8s-lab` com RBAC de menor privilégio (revogando `lab-test-user-admin-access` do host), preserva o contexto original do `kubectl`, importa os 11 `ConfigMap`s do módulo, inicia encaminhamentos locais persistentes em `127.0.0.1` (`8000` e `8080`) sem encerrar processos de terceiros e valida efetivamente a API, a interface web e os 11 laboratórios antes de declarar conclusão.
 
-> **Atenção à arquitetura:** as imagens de laboratório `linuxtips/girus-devops:0.1`, `linuxtips/girus-kind-single-node:0.1` e `linuxtips/girus-localstack:0.1` estão publicadas apenas para `linux/amd64`. Em máquinas Apple Silicon (ARM64), valide previamente a emulação ou utilize máquinas `x86_64` do laboratório.
+> **Windows / WSL2 (não certificado):** em ambientes WSL2 com Docker Desktop, o CoreDNS dos clusters Kind usando `forward . /etc/resolv.conf` pode sofrer timeouts de DNS dentro dos pods. O `setup.sh` diagnostica esse cenário e permite configurar um upstream explícito via `GIRUS_COREDNS_UPSTREAM="1.1.1.1 8.8.8.8" ./setup.sh`. A compatibilidade com Windows/WSL2 permanece **não certificada** até homologação dedicada em runtime.
+
+> **Atenção à arquitetura:** as imagens de laboratório `linuxtips/girus-devops:0.1`, `linuxtips/girus-kind-single-node:0.1` e `linuxtips/girus-localstack:0.1` estão publicadas apenas para `linux/amd64`. Em máquinas Apple Silicon (ARM64), valide previamente a emulação ou utilize máquinas `x86_64` do laboratório. Os runtimes nativos `node:22.14.0-bookworm` e `nginx:1.27.4` executam com `privileged: false`.
 
 Para instalação manual passo a passo pela documentação oficial, confira sempre o script antes da execução:
 
@@ -32,29 +34,31 @@ girus create lab -f girus/labs/iteam-git/lab.yaml
 
 > **Não use** `girus repo add girus-cli https://raw.githubusercontent.com/badtuxx/girus-cli/main/index.yaml` nem `girus lab install`: na CLI `v0.6.1`, o repositório padrão já aponta para `badtuxx/girus-labs`, `repo add` concatena `/index.yaml` à URL e `girus lab install` apenas baixa o arquivo para o cache local sem aplicar o `ConfigMap` no cluster.
 
-## Laboratórios por aula (estratégia REUSE / PATCH / EXTEND / CREATE)
+## Laboratórios por aula (estratégia PATCH / EXTEND / CREATE — 11 manifests locais)
 
 | Aula | Laboratório(s) no Girus | Estratégia |
 |---|---|---|
-| 01 | `iteam-git` | `CREATE` (lab próprio) |
-| 02 | `linux-comandos-basicos` (patch local) + `docker-fundamentos` | `PATCH` + `REUSE` |
-| 03 | `docker-fundamentos-redes`, `docker-volumes`, `docker-compose` | `REUSE` |
-| 04 | `iteam-ci-local` + GitHub Actions (externo) | `CREATE` |
+| 01 | `iteam-git` | `CREATE` (lab próprio, `linuxtips/girus-devops:0.1`, `privileged: false`) |
+| 02 | `linux-comandos-basicos` + `docker-fundamentos` | `PATCH` + `PATCH` (GPL-3.0, fallback `sudo dockerd`) |
+| 03 | `docker-fundamentos-redes`, `docker-volumes`, `docker-compose` | `PATCH` + `PATCH` + `PATCH` (GPL-3.0, fallback `sudo dockerd`) |
+| 04 | `iteam-ci-local` + GitHub Actions (externo) | `CREATE` (runtime nativo `node:22.14.0-bookworm`, `privileged: false`) |
 | 05 | `iteam-ci-local` (reuso para build) + GitHub Pages (externo) | `CREATE` (reuso) |
-| 06 | `iteam-terraform-local` (`terraform-fundamentos` LocalStack opcional) | `CREATE` |
-| 07 | `kubernetes-fundamentos` + `iteam-kubernetes` | `REUSE` + `EXTEND` |
-| 08 | `iteam-observabilidade` (`linux-monitoramento-sistema` apoio opcional) | `CREATE` |
+| 06 | `iteam-terraform-local` (`terraform-fundamentos` LocalStack opcional) | `CREATE` (`linuxtips/girus-devops:0.1`, `privileged: false`) |
+| 07 | `kubernetes-fundamentos` + `iteam-kubernetes` | `PATCH` (GPL-3.0) + `EXTEND` (`linuxtips/girus-kind-single-node:0.1`, `privileged: false`, alvo `iteam-k8s-lab`) |
+| 08 | `iteam-observabilidade` (`linux-monitoramento-sistema` apoio opcional) | `CREATE` (runtime nativo `nginx:1.27.4`, `privileged: false`) |
 
-Os IDs oficiais acima foram verificados no catálogo embutido de `badtuxx/girus-cli v0.6.1` e em `badtuxx/girus-labs`. O patch mínimo de `linux-comandos-basicos`, a extensão `iteam-kubernetes` e os quatro labs próprios estão em [girus/README.md](girus/README.md). A homologação funcional em runtime permanece **`BLOCKED`** até execução real em máquina com Girus instalado.
+Os IDs oficiais acima foram verificados no catálogo embutido de `badtuxx/girus-cli v0.6.1` e em `badtuxx/girus-labs`. Todos os seis laboratórios oficiais corrigidos (`linux-comandos-basicos`, `docker-fundamentos`, `docker-fundamentos-redes`, `docker-volumes`, `docker-compose` e `kubernetes-fundamentos`) mantêm conformidade integral com a **GNU GPL-3.0** (`LICENSE` + aviso de modificação com data `2026-12-08`), e os detalhes completos dos 11 manifests estão em [girus/README.md](girus/README.md). A homologação funcional em runtime permanece **`BLOCKED`** até execução real em máquina com Girus instalado.
 
 ## Durante a aula
-Use o terminal do laboratório. Antes de clonar, verifique `git --version`; antes de usar Docker, verifique `docker info || inicia-docker`; para Terraform, `terraform version`; para Kubernetes, `kubectl get nodes`. A imagem `linuxtips/girus-devops:0.1` não traz Node pré-instalado: utilize `node:22-alpine` via Docker quando `node --version` não existir no pod. Não confunda `localhost` do laboratório com o do host: prefira `curl` dentro do lab.
+Use o terminal do laboratório. Antes de clonar, verifique `git --version`; nos laboratórios Docker privilegiados (`docker-*`), valide `docker info || (sudo dockerd >/tmp/dockerd.log 2>&1 & sleep 3 && docker info)` — **não use `inicia-docker`** quando `/sys` estiver montado em modo somente leitura; para CI local (`iteam-ci-local`), `node` e `npm` já estão disponíveis nativamente na imagem `node:22.14.0-bookworm`; para Terraform, `terraform version`; para Kubernetes (`kubernetes-fundamentos` e `iteam-kubernetes`), obtenha o kubeconfig isolado do cluster `iteam-k8s-lab` via Secret `iteam-k8s-lab-kubeconfig` conforme orientado nos roteiros do lab; para Observabilidade (`iteam-observabilidade`), o runtime `nginx:1.27.4` executa nativamente sem privilégios extras. Não confunda `localhost` do laboratório com o do host: prefira `curl` dentro do lab.
 
 Para autenticar no GitHub, use um fluxo aprovado de autenticação com permissão mínima. Não cole tokens no URL do clone, não grave tokens no Git, não use `credential.helper store` em ambiente compartilhado e não inclua dados secretos nos logs. Revogue credenciais temporárias ao finalizar. Se o ambiente não oferecer autenticação segura, exporte os arquivos não sensíveis para o host e faça o push pelo cliente autenticado, sem executar o laboratório fora do Girus.
 
 ## Encerramento e solução de problemas
-- Falha de cluster: `girus status`, `kind get clusters`, `kubectl get pods -n girus`, `kubectl get services -n girus` no host.
-- Falha de Docker no pod: execute `docker info || inicia-docker`; se persistir, reinicie apenas o lab afetado.
+- Recuperação após `girus stop` ou queda dos encaminhamentos: reexecute `./setup.sh`. O script recria os deployments oficiais (`girus-backend` e `girus-frontend`) mantendo o cluster `kind-girus` e os `ConfigMap`s, garante o cluster isolado `kind-iteam-k8s-lab` e restaura os port-forwards persistentes em `127.0.0.1`.
+- Falha de cluster: `girus status`, `kind get clusters`, `kubectl --context kind-girus get pods -n girus`, `kubectl --context kind-girus get services -n girus` e `kubectl --context kind-iteam-k8s-lab get nodes` no host.
+- Falha de Docker no pod: execute `docker info >/dev/null 2>&1 || (sudo dockerd >/tmp/dockerd.log 2>&1 & sleep 3 && docker info)` (evite `inicia-docker` em `/sys` somente leitura); se persistir, reinicie apenas o lab afetado.
+- Timeouts de DNS no WSL2: reexecute com `GIRUS_COREDNS_UPSTREAM="1.1.1.1 8.8.8.8" ./setup.sh` (lembrando que Windows/WSL2 ainda não é plataforma certificada).
 - Registry indisponível: professor deve pré-carregar as imagens necessárias nos ambientes corretos e confirmar que cada lab as acessa; não prometa execução offline antes disso.
 - Persistência: os pods do Girus são efêmeros (não usam PVC). Antes de encerrar, faça push e verifique o commit no GitHub.
 - Remova somente recursos que você criou. Não use `docker system prune -a` nem apague clusters de terceiros.

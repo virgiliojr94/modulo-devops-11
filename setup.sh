@@ -10,12 +10,16 @@ GIRUS_REF_VERSION="v0.6.1"
 GIRUS_INSTALL_URL="${GIRUS_INSTALL_URL:-https://girus.linuxtips.io}"
 GIRUS_CLUSTER_NAME="${GIRUS_CLUSTER_NAME:-girus}"
 GIRUS_CONTEXT="kind-${GIRUS_CLUSTER_NAME}"
+GIRUS_K8S_LAB_CLUSTER_NAME="${GIRUS_K8S_LAB_CLUSTER_NAME:-iteam-k8s-lab}"
+GIRUS_K8S_LAB_CONTEXT="kind-${GIRUS_K8S_LAB_CLUSTER_NAME}"
 GIRUS_NAMESPACE="girus"
 GIRUS_BIND_ADDR="127.0.0.1"
 GIRUS_API_URL="${GIRUS_API_URL:-http://${GIRUS_BIND_ADDR}:8080}"
 GIRUS_UI_URL="${GIRUS_UI_URL:-http://${GIRUS_BIND_ADDR}:8000}"
 GIRUS_HEALTH_RETRIES="${GIRUS_HEALTH_RETRIES:-15}"
 GIRUS_HEALTH_INTERVAL="${GIRUS_HEALTH_INTERVAL:-1}"
+GIRUS_COREDNS_UPSTREAM="${GIRUS_COREDNS_UPSTREAM:-}"
+PROC_VERSION_FILE="${PROC_VERSION_FILE:-/proc/version}"
 
 STATE_DIR="${HOME}/.girus"
 BACKEND_PID_FILE="${STATE_DIR}/setup-pf-backend.pid"
@@ -25,6 +29,7 @@ FRONTEND_LOG_FILE="${STATE_DIR}/setup-pf-frontend.log"
 
 AUTO_APPROVE=false
 TMP_INSTALLER=""
+TMP_LAB_KUBECONFIG=""
 ORIG_CONTEXT=""
 CLUSTER_CREATED=false
 SETUP_SUCCEEDED=false
@@ -33,8 +38,13 @@ STARTED_PF_PIDS=()
 LAB_FILES=(
   "girus/labs/iteam-git/lab.yaml"
   "girus/labs/linux-comandos-basicos/lab.yaml"
+  "girus/labs/docker-fundamentos/lab.yaml"
+  "girus/labs/docker-fundamentos-redes/lab.yaml"
+  "girus/labs/docker-volumes/lab.yaml"
+  "girus/labs/docker-compose/lab.yaml"
   "girus/labs/iteam-ci-local/lab.yaml"
   "girus/labs/iteam-terraform-local/lab.yaml"
+  "girus/labs/kubernetes-fundamentos/lab.yaml"
   "girus/labs/iteam-kubernetes/lab.yaml"
   "girus/labs/iteam-observabilidade/lab.yaml"
 )
@@ -42,8 +52,13 @@ LAB_FILES=(
 LAB_CONFIGMAPS=(
   "iteam-git-lab"
   "linux-comandos-basicos-lab"
+  "docker-fundamentos-lab"
+  "docker-fundamentos-redes-lab"
+  "docker-volumes-lab"
+  "docker-compose-lab"
   "iteam-ci-local-lab"
   "iteam-terraform-local-lab"
+  "kubernetes-fundamentos-lab"
   "iteam-kubernetes-lab"
   "iteam-observabilidade-lab"
 )
@@ -51,8 +66,13 @@ LAB_CONFIGMAPS=(
 LAB_IDS=(
   "iteam-git"
   "linux-comandos-basicos"
+  "docker-fundamentos"
+  "docker-fundamentos-redes"
+  "docker-volumes"
+  "docker-compose"
   "iteam-ci-local"
   "iteam-terraform-local"
+  "kubernetes-fundamentos"
   "iteam-kubernetes"
   "iteam-observabilidade"
 )
@@ -63,7 +83,7 @@ warn() { printf '[WARN] %s\n' "$*" >&2; }
 err()  { printf '[ERRO] %s\n' "$*" >&2; }
 
 restore_original_context() {
-  if [ -n "$ORIG_CONTEXT" ] && [ "$ORIG_CONTEXT" != "$GIRUS_CONTEXT" ] && command -v kubectl >/dev/null 2>&1; then
+  if [ -n "$ORIG_CONTEXT" ] && command -v kubectl >/dev/null 2>&1; then
     local now_ctx=""
     now_ctx="$(kubectl config current-context 2>/dev/null || true)"
     if [ "$now_ctx" != "$ORIG_CONTEXT" ]; then
@@ -79,6 +99,9 @@ restore_original_context() {
 cleanup() {
   if [ -n "$TMP_INSTALLER" ] && [ -f "$TMP_INSTALLER" ]; then
     rm -f "$TMP_INSTALLER"
+  fi
+  if [ -n "$TMP_LAB_KUBECONFIG" ] && [ -f "$TMP_LAB_KUBECONFIG" ]; then
+    rm -f "$TMP_LAB_KUBECONFIG"
   fi
   if [ "$CLUSTER_CREATED" = true ]; then
     restore_original_context
@@ -135,6 +158,41 @@ parse_args() {
   done
 }
 
+is_wsl2() {
+  [ -r "$PROC_VERSION_FILE" ] && grep -qi microsoft "$PROC_VERSION_FILE" 2>/dev/null
+}
+
+validate_coredns_upstream() {
+  local raw="$1"
+  local normalized=""
+  local token
+  local count=0
+  for token in $raw; do
+    if printf '%s' "$token" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+      local o1 o2 o3 o4
+      IFS='.' read -r o1 o2 o3 o4 <<EOF
+$token
+EOF
+      if [ "$o1" -gt 255 ] || [ "$o2" -gt 255 ] || [ "$o3" -gt 255 ] || [ "$o4" -gt 255 ]; then
+        err "Endereço IPv4 inválido em GIRUS_COREDNS_UPSTREAM: '${token}'."
+        exit 1
+      fi
+    elif printf '%s' "$token" | grep -Eq '^[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}$'; then
+      :
+    else
+      err "Valor inválido em GIRUS_COREDNS_UPSTREAM ('${token}'). Informe apenas IPs IPv4/IPv6 separados por espaço (ex.: '1.1.1.1 8.8.8.8')."
+      exit 1
+    fi
+    normalized="${normalized:+${normalized} }${token}"
+    count=$((count + 1))
+  done
+  if [ "$count" -eq 0 ]; then
+    err "GIRUS_COREDNS_UPSTREAM não pode estar vazio ou conter apenas espaços."
+    exit 1
+  fi
+  GIRUS_COREDNS_UPSTREAM="$normalized"
+}
+
 check_os_and_arch() {
   local os arch is_wsl=false
   os="$(uname -s)"
@@ -142,7 +200,7 @@ check_os_and_arch() {
 
   case "$os" in
     Linux)
-      if [ -r /proc/version ] && grep -qi microsoft /proc/version 2>/dev/null; then
+      if is_wsl2; then
         is_wsl=true
         info "Sistema detectado: Linux (WSL2) / Arquitetura: ${arch}"
       else
@@ -319,13 +377,272 @@ ensure_girus_cluster() {
     exit 1
   fi
 
+  local has_backend=true
+  local has_frontend=true
   if ! kubectl --context "$GIRUS_CONTEXT" get deployment girus-backend -n "$GIRUS_NAMESPACE" >/dev/null 2>&1; then
-    err "Deployment 'girus-backend' não encontrado em '${GIRUS_CONTEXT}' (namespace '${GIRUS_NAMESPACE}')."
-    err "Verifique o estado do cluster com 'girus status' antes de tentar novamente."
+    has_backend=false
+  fi
+  if ! kubectl --context "$GIRUS_CONTEXT" get deployment girus-frontend -n "$GIRUS_NAMESPACE" >/dev/null 2>&1; then
+    has_frontend=false
+  fi
+
+  if [ "$has_backend" = false ] || [ "$has_frontend" = false ]; then
+    if ! kubectl --context "$GIRUS_CONTEXT" get service girus-backend -n "$GIRUS_NAMESPACE" >/dev/null 2>&1 \
+      && ! kubectl --context "$GIRUS_CONTEXT" get configmap girus-config -n "$GIRUS_NAMESPACE" >/dev/null 2>&1; then
+      err "Deployments do Girus ausentes e recursos base (service/girus-backend ou configmap/girus-config) não encontrados em '${GIRUS_CONTEXT}' (namespace '${GIRUS_NAMESPACE}')."
+      err "Verifique o estado do cluster com 'girus status' antes de tentar novamente."
+      exit 1
+    fi
+
+    info "Deployments do Girus ausentes (cenário pós 'girus stop'). Recuperando deployments oficiais no contexto '${GIRUS_CONTEXT}'..."
+    if ! kubectl --context "$GIRUS_CONTEXT" apply -f - <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: girus-backend
+  namespace: girus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: girus-backend
+  template:
+    metadata:
+      labels:
+        app: girus-backend
+    spec:
+      serviceAccountName: girus-sa
+      containers:
+        - name: backend
+          image: linuxtips/girus-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: GIN_MODE
+              value: "release"
+            - name: LAB_DEFAULT_IMAGE
+              valueFrom:
+                configMapKeyRef:
+                  name: girus-config
+                  key: lab.defaultImage
+                  optional: true
+          volumeMounts:
+            - name: config-volume
+              mountPath: /app/config
+      volumes:
+        - name: config-volume
+          configMap:
+            name: girus-config
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: girus-frontend
+  namespace: girus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: girus-frontend
+  template:
+    metadata:
+      labels:
+        app: girus-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: linuxtips/girus-frontend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: nginx-config
+EOF
+    then
+      err "Falha ao recuperar os deployments oficiais do Girus no contexto '${GIRUS_CONTEXT}'."
+      exit 1
+    fi
+  fi
+
+  if ! kubectl --context "$GIRUS_CONTEXT" rollout status deployment/girus-frontend -n "$GIRUS_NAMESPACE" --timeout=90s; then
+    err "Timeout ou falha aguardando rollout de deployment/girus-frontend."
+    err "Inspecione com: kubectl --context ${GIRUS_CONTEXT} get pods -n ${GIRUS_NAMESPACE}"
     exit 1
   fi
 
   ok "Cluster dedicado do Girus verificado com segurança (contexto '${GIRUS_CONTEXT}')."
+}
+
+ensure_isolated_k8s_lab_cluster() {
+  local clusters=""
+  if ! clusters="$(kind get clusters 2>&1)"; then
+    err "Falha ao consultar clusters Kind existentes: ${clusters}"
+    exit 1
+  fi
+
+  if [ -z "$ORIG_CONTEXT" ]; then
+    ORIG_CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
+  fi
+
+  if printf '%s\n' "$clusters" | grep -qx "$GIRUS_K8S_LAB_CLUSTER_NAME"; then
+    ok "Cluster Kind isolado '${GIRUS_K8S_LAB_CLUSTER_NAME}' já existe. Reutilizando sem recriar ou apagar dados."
+  else
+    info "Criando cluster Kind isolado para laboratórios Kubernetes ('${GIRUS_K8S_LAB_CLUSTER_NAME}')..."
+    CLUSTER_CREATED=true
+    if ! kind create cluster --name "$GIRUS_K8S_LAB_CLUSTER_NAME"; then
+      err "Falha ao criar o cluster isolado '${GIRUS_K8S_LAB_CLUSTER_NAME}'."
+      exit 1
+    fi
+    restore_original_context
+    ok "Cluster isolado '${GIRUS_K8S_LAB_CLUSTER_NAME}' criado."
+  fi
+
+  local contexts=""
+  if ! contexts="$(kubectl config get-contexts -o name 2>&1)"; then
+    err "Falha ao listar contextos do kubectl: ${contexts}"
+    exit 1
+  fi
+
+  if ! printf '%s\n' "$contexts" | grep -qx "$GIRUS_K8S_LAB_CONTEXT"; then
+    err "Contexto esperado '${GIRUS_K8S_LAB_CONTEXT}' não encontrado no kubeconfig."
+    exit 1
+  fi
+
+  if kubectl --context "$GIRUS_K8S_LAB_CONTEXT" get namespace "$GIRUS_NAMESPACE" >/dev/null 2>&1; then
+    err "O cluster '${GIRUS_K8S_LAB_CONTEXT}' possui o namespace '${GIRUS_NAMESPACE}' e não pode ser usado como cluster isolado de exercícios."
+    exit 1
+  fi
+
+  info "Aguardando nó de '${GIRUS_K8S_LAB_CONTEXT}' ficar Ready..."
+  if ! kubectl --context "$GIRUS_K8S_LAB_CONTEXT" wait --for=condition=Ready node --all --timeout=120s; then
+    err "Nó do cluster isolado '${GIRUS_K8S_LAB_CONTEXT}' não ficou Ready no tempo limite."
+    exit 1
+  fi
+
+  TMP_LAB_KUBECONFIG="$(mktemp "${TMPDIR:-/tmp}/iteam-k8s-lab-kubeconfig.XXXXXX")"
+  if ! kind get kubeconfig --name "$GIRUS_K8S_LAB_CLUSTER_NAME" --internal > "$TMP_LAB_KUBECONFIG" || [ ! -s "$TMP_LAB_KUBECONFIG" ]; then
+    err "Falha ao exportar kubeconfig interno de '${GIRUS_K8S_LAB_CLUSTER_NAME}'."
+    exit 1
+  fi
+
+  local lab_node_ip=""
+  lab_node_ip="$(kubectl --context "$GIRUS_K8S_LAB_CONTEXT" get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
+  if printf '%s' "$lab_node_ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+    if grep -Eq 'server:[[:space:]]*https://[^:]+:6443' "$TMP_LAB_KUBECONFIG"; then
+      local tmp_rewritten=""
+      tmp_rewritten="$(mktemp "${TMPDIR:-/tmp}/iteam-k8s-lab-kubeconfig-ip.XXXXXX")"
+      sed -E "s|(server:[[:space:]]*)https://[^:]+:6443|\1https://${lab_node_ip}:6443|" "$TMP_LAB_KUBECONFIG" > "$tmp_rewritten"
+      cp "$tmp_rewritten" "$TMP_LAB_KUBECONFIG"
+      rm -f "$tmp_rewritten"
+      info "Kubeconfig interno de '${GIRUS_K8S_LAB_CLUSTER_NAME}' configurado com IP direto (${lab_node_ip}:6443)."
+    fi
+  fi
+
+  if ! kubectl --context "$GIRUS_CONTEXT" create namespace lab-test-user --dry-run=client -o yaml \
+    | kubectl --context "$GIRUS_CONTEXT" apply -f -; then
+    err "Falha ao garantir o namespace 'lab-test-user' em '${GIRUS_CONTEXT}'."
+    exit 1
+  fi
+
+  if kubectl --context "$GIRUS_CONTEXT" get clusterrolebinding lab-test-user-admin-access >/dev/null 2>&1; then
+    if ! kubectl --context "$GIRUS_CONTEXT" delete clusterrolebinding lab-test-user-admin-access --ignore-not-found; then
+      err "Falha ao revogar ClusterRoleBinding 'lab-test-user-admin-access' em '${GIRUS_CONTEXT}'."
+      exit 1
+    fi
+    ok "Privilégio host 'cluster-admin' (lab-test-user-admin-access) revogado de 'lab-test-user'."
+  fi
+
+  if ! kubectl --context "$GIRUS_CONTEXT" create secret generic iteam-k8s-lab-kubeconfig \
+    -n lab-test-user --from-file=config="$TMP_LAB_KUBECONFIG" --dry-run=client -o yaml \
+    | kubectl --context "$GIRUS_CONTEXT" apply -f -; then
+    err "Falha ao gravar Secret 'iteam-k8s-lab-kubeconfig' no namespace 'lab-test-user'."
+    exit 1
+  fi
+  rm -f "$TMP_LAB_KUBECONFIG"
+  TMP_LAB_KUBECONFIG=""
+
+  if ! kubectl --context "$GIRUS_CONTEXT" apply -f - <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: iteam-k8s-lab-kubeconfig-reader
+  namespace: lab-test-user
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["iteam-k8s-lab-kubeconfig"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: iteam-k8s-lab-kubeconfig-reader
+  namespace: lab-test-user
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: lab-test-user
+roleRef:
+  kind: Role
+  name: iteam-k8s-lab-kubeconfig-reader
+  apiGroup: rbac.authorization.k8s.io
+EOF
+  then
+    err "Falha ao aplicar Role/RoleBinding de menor privilégio em 'lab-test-user'."
+    exit 1
+  fi
+
+  ok "Cluster Kubernetes isolado '${GIRUS_K8S_LAB_CLUSTER_NAME}' e RBAC de menor privilégio configurados."
+}
+
+check_coredns_wsl2() {
+  if ! is_wsl2 && [ -z "$GIRUS_COREDNS_UPSTREAM" ]; then
+    return 0
+  fi
+
+  if [ -n "$GIRUS_COREDNS_UPSTREAM" ]; then
+    validate_coredns_upstream "$GIRUS_COREDNS_UPSTREAM"
+  fi
+
+  local ctx
+  for ctx in "$GIRUS_CONTEXT" "$GIRUS_K8S_LAB_CONTEXT"; do
+    local corefile=""
+    corefile="$(kubectl --context "$ctx" get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' 2>/dev/null || true)"
+    if [ -z "$corefile" ]; then
+      continue
+    fi
+
+    if printf '%s\n' "$corefile" | grep -Eq 'forward[[:space:]]+\.[[:space:]]+/etc/resolv\.conf'; then
+      if [ -n "$GIRUS_COREDNS_UPSTREAM" ]; then
+        info "Atualizando CoreDNS em '${ctx}' para usar upstream '${GIRUS_COREDNS_UPSTREAM}'..."
+        local patched_cm=""
+        patched_cm="$(kubectl --context "$ctx" get configmap coredns -n kube-system -o yaml | sed -E "s|(forward[[:space:]]+\.[[:space:]]+)/etc/resolv\.conf|\1${GIRUS_COREDNS_UPSTREAM}|g")"
+        if ! printf '%s\n' "$patched_cm" | kubectl --context "$ctx" apply -f -; then
+          err "Falha ao aplicar ConfigMap coredns atualizado em '${ctx}'."
+          exit 1
+        fi
+        if ! kubectl --context "$ctx" rollout restart deployment/coredns -n kube-system \
+          || ! kubectl --context "$ctx" rollout status deployment/coredns -n kube-system --timeout=90s; then
+          err "Falha ao reiniciar CoreDNS em '${ctx}'."
+          exit 1
+        fi
+        ok "CoreDNS em '${ctx}' atualizado para upstream '${GIRUS_COREDNS_UPSTREAM}'."
+      else
+        warn "WSL2 detectado: CoreDNS em '${ctx}' utiliza 'forward . /etc/resolv.conf', sujeito a timeouts de DNS no Docker Desktop."
+        info "Se ocorrerem falhas/timeouts de DNS dentro dos pods, execute: GIRUS_COREDNS_UPSTREAM=\"1.1.1.1 8.8.8.8\" ./setup.sh"
+      fi
+    elif [ -n "$GIRUS_COREDNS_UPSTREAM" ]; then
+      info "CoreDNS em '${ctx}' já não aponta para '/etc/resolv.conf'; mantendo configuração existente."
+    fi
+  done
 }
 
 import_module_labs() {
@@ -374,7 +691,7 @@ is_managed_port_forward_pid() {
   fi
   local cmdline=""
   if [ -r "/proc/${pid}/cmdline" ]; then
-    cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+    cmdline="$({ tr '\0' ' ' < "/proc/${pid}/cmdline"; } 2>/dev/null || true)"
   elif command -v ps >/dev/null 2>&1; then
     cmdline="$(ps -ww -p "$pid" -o args= 2>/dev/null || ps -p "$pid" -o args= 2>/dev/null || true)"
   fi
@@ -476,9 +793,15 @@ start_local_port_forward() {
   local pid_file="$3"
   local log_file="$4"
   mkdir -p "$STATE_DIR"
-  nohup kubectl --context "$GIRUS_CONTEXT" port-forward -n "$GIRUS_NAMESPACE" \
-    --address "$GIRUS_BIND_ADDR" "svc/${svc}" "$port_map" \
-    >"$log_file" 2>&1 </dev/null &
+  if command -v setsid >/dev/null 2>&1; then
+    setsid kubectl --context "$GIRUS_CONTEXT" port-forward -n "$GIRUS_NAMESPACE" \
+      --address "$GIRUS_BIND_ADDR" "svc/${svc}" "$port_map" \
+      >"$log_file" 2>&1 </dev/null &
+  else
+    nohup kubectl --context "$GIRUS_CONTEXT" port-forward -n "$GIRUS_NAMESPACE" \
+      --address "$GIRUS_BIND_ADDR" "svc/${svc}" "$port_map" \
+      >"$log_file" 2>&1 </dev/null &
+  fi
   local pf_pid=$!
   printf '%s\n' "$pf_pid" > "$pid_file"
   STARTED_PF_PIDS+=("${pf_pid}:${pid_file}")
@@ -622,27 +945,37 @@ print_final_summary() {
 
 Referência de compatibilidade: Girus CLI ${GIRUS_REF_VERSION}
 
-Laboratórios do módulo prontos no catálogo:
+Laboratórios do módulo prontos no catálogo (${#LAB_IDS[@]}):
   - Aula 01: iteam-git
-  - Aula 02: linux-comandos-basicos (patch) + docker-fundamentos
-  - Aula 03: docker-fundamentos-redes + docker-volumes + docker-compose
+  - Aula 02: linux-comandos-basicos (patch) + docker-fundamentos (patch)
+  - Aula 03: docker-fundamentos-redes (patch) + docker-volumes (patch) + docker-compose (patch)
   - Aula 04/05: iteam-ci-local
   - Aula 06: iteam-terraform-local
-  - Aula 07: kubernetes-fundamentos + iteam-kubernetes
+  - Aula 07: kubernetes-fundamentos (patch) + iteam-kubernetes
   - Aula 08: iteam-observabilidade
+
+Cluster Kubernetes isolado para exercícios (Aula 07):
+  - Cluster/contexto: ${GIRUS_K8S_LAB_CLUSTER_NAME} (${GIRUS_K8S_LAB_CONTEXT})
+  - Kubeconfig injetado via Secret 'iteam-k8s-lab-kubeconfig' (menor privilégio em 'lab-test-user')
 
 Lembrete importante:
   - Os pods do Girus são efêmeros: faça git push do seu progresso antes de encerrar cada sessão.
+  - Caso reinicie a máquina ou os encaminhamentos locais caiam, reexecute ./setup.sh para restaurar tudo.
   - Para conferir o estado do ambiente: girus status
 EOF
 }
 
 main() {
   parse_args "$@"
+  if [ -n "$GIRUS_COREDNS_UPSTREAM" ]; then
+    validate_coredns_upstream "$GIRUS_COREDNS_UPSTREAM"
+  fi
   check_os_and_arch
   check_base_prerequisites
   ensure_girus_installed
   ensure_girus_cluster
+  ensure_isolated_k8s_lab_cluster
+  check_coredns_wsl2
   import_module_labs
   ensure_local_access
   verify_labs_and_endpoints
