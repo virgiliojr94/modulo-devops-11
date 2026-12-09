@@ -1,0 +1,127 @@
+# Origem: template oficial do projeto Girus (ConfigMap docker-fundamentos-lab)
+# Projeto upstream: LINUXtips / badtuxx/girus-cli (v0.6.1) — https://github.com/badtuxx/girus-cli
+# Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
+# Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
+# Modificação local (2026-12-08): adequação dos roteiros (steps/description/tips) ao parser real do frontend Girus (LabWorkspace.tsx:renderStep), fixação de tags de imagem, eliminação de falso positivo inicial na Tarefa 1, ajuste de ordem de limpeza na Tarefa 2 e substituição de expectedExpression e remoção prematura de imagem na Tarefa 3 (v1.2.2).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docker-fundamentos-lab
+  namespace: girus
+  labels:
+    app: girus-lab-template
+data:
+  lab.yaml: |
+    name: docker-fundamentos
+    title: "Introdução ao Docker"
+    description: "Aprenda os conceitos fundamentais de containerização com Docker, desde a verificação do ambiente até a execução de containers e o gerenciamento de imagens com tags reproduzíveis."
+    duration: 25m
+    image: "linuxtips/girus-devops:0.1"
+    youtubeVideo: "https://www.youtube.com/watch?v=0cDj7citEjE"
+    privileged: true
+    tasks:
+      - name: "Explorando o Ambiente Docker"
+        description: "Entenda a arquitetura cliente-servidor do Docker e inspecione a versão instalada, o daemon, imagens, containers e redes padrão."
+        steps:
+          - "**Arquitetura Docker:** o Docker utiliza o modelo **cliente-servidor**, no qual a CLI (<code>docker</code>) envia comandos ao daemon (<code>dockerd</code>), responsável por construir, executar e isolar containers compartilhando o kernel do host."
+          - "**Verificando a versão instalada:** confirme a versão do Docker Client e do Docker Engine no terminal (saída esperada: <code>Docker version 28.x.x</code>)."
+          - '`docker --version`'
+          - "**Inspecionando o daemon:** exiba configurações do Engine, como Storage Driver, Cgroup Driver, contagem de containers e plugins de rede."
+          - '`docker info`'
+          - "**Listando imagens locais:** verifique quais imagens já estão armazenadas localmente no host."
+          - '`docker images`'
+          - "**Listando todos os containers:** use <code>-a</code> (all) para mostrar containers em execução e também os que já foram encerrados."
+          - '`docker ps -a`'
+          - "**Verificando redes padrão:** liste as redes virtuais criadas por padrão pelo Docker (<code>bridge</code>, <code>host</code> e <code>none</code>)."
+          - '`docker network ls`'
+          - "**Registrando evidência do ambiente:** salve a versão do Docker e a lista de redes padrão em <code>/tmp/docker-fundamentos/</code> para comprovar a inspeção antes de clicar em **Validar Tarefa**."
+          - '`mkdir -p /tmp/docker-fundamentos && docker --version > /tmp/docker-fundamentos/versao.txt && docker network ls --format "{{.Name}}" > /tmp/docker-fundamentos/redes.txt && cat /tmp/docker-fundamentos/versao.txt /tmp/docker-fundamentos/redes.txt`'
+        tips:
+          - type: "info"
+            title: "Docker CLI e ajuda integrada"
+            content: "Sempre que tiver dúvidas sobre flags de um subcomando, execute `docker --help` ou `docker run --help`."
+          - type: "tip"
+            title: "Formatos de saída personalizados"
+            content: "Você pode formatar saídas do Docker com `--format`, por exemplo: `docker ps --format '{{.Names}} {{.Status}}'`."
+          - type: "warning"
+            title: "Recuperação do daemon Docker no laboratório"
+            content: "Se `docker info` falhar por indisponibilidade do daemon no pod, não execute `inicia-docker` (pois `/sys` é somente leitura). Use: `docker info >/dev/null 2>&1 || (sudo dockerd >/tmp/dockerd.log 2>&1 & sleep 3 && docker info)`."
+        validation:
+          - command: >-
+              docker info >/dev/null 2>&1
+              && grep -q 'Docker version' /tmp/docker-fundamentos/versao.txt 2>/dev/null
+              && grep -qx 'bridge' /tmp/docker-fundamentos/redes.txt 2>/dev/null
+              && grep -qx 'host' /tmp/docker-fundamentos/redes.txt 2>/dev/null
+              && grep -qx 'none' /tmp/docker-fundamentos/redes.txt 2>/dev/null
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Confirme que o daemon Docker está acessível e registre versao.txt e redes.txt em /tmp/docker-fundamentos/ antes de validar."
+
+      - name: "Executando Containers"
+        description: "Execute containers efêmeros e em segundo plano, acesse uma aplicação web via porta mapeada, consulte logs e pratique o ciclo de vida completo."
+        steps:
+          - "**Teste inicial com Hello World:** execute a imagem <code>hello-world</code> para confirmar que o Docker baixa a imagem (se ausente), cria o container, imprime a mensagem de boas-vindas e encerra o processo."
+          - '`docker run hello-world`'
+          - "**Executando um servidor Nginx em background:** limpe qualquer container residual chamado <code>meu-nginx</code> e inicie um novo com <code>-d</code> (detached), nome fixo e mapeamento da porta <code>8080</code> do host para a porta <code>80</code> do container usando a tag fixada <code>nginx:1.27.4-alpine</code>."
+          - '`docker rm -f meu-nginx 2>/dev/null || true; docker run -d --name meu-nginx -p 8080:80 nginx:1.27.4-alpine`'
+          - "**Confirmando o status em execução:** liste os containers ativos e confira <code>meu-nginx</code> com status <code>Up</code> e porta <code>0.0.0.0:8080-&gt;80/tcp</code>."
+          - '`docker ps`'
+          - "**Acessando a página web via HTTP:** aguarde 1 segundo para o Nginx finalizar a inicialização e faça uma requisição HTTP com <code>curl</code> (saída esperada: primeiras linhas do HTML padrão do Nginx)."
+          - '`sleep 1 && curl -fsS http://localhost:8080 | head -n 5`'
+          - "**Consultando logs do container:** visualize as últimas 20 linhas de log de <code>meu-nginx</code>, onde aparecerá a requisição HTTP recém-enviada."
+          - '`docker logs --tail 20 meu-nginx`'
+          - "**Gerenciando o ciclo de vida:** pare o container (<code>stop</code>), inicie-o novamente (<code>start</code>), reinicie-o (<code>restart</code>) e confirme que continua ativo."
+          - '`docker stop meu-nginx && docker start meu-nginx && docker restart meu-nginx && docker ps --filter name=meu-nginx`'
+          - "**Container efêmero sem travar o terminal:** execute um comando rápido dentro do <code>ubuntu:24.04</code> usando <code>--rm</code> para remover o container automaticamente ao terminar."
+          - '`docker run --rm ubuntu:24.04 sh -c "ls -la / && cat /etc/os-release"`'
+          - "**Inspecionando metadados do container:** exiba o início do JSON de configuração e rede do container <code>meu-nginx</code>."
+          - '`docker inspect meu-nginx | head -n 30`'
+          - "**Atenção antes de validar:** mantenha o container <code>meu-nginx</code> em execução e clique em **Validar Tarefa** agora. Só remova o container depois que a validação for aprovada."
+        tips:
+          - type: "warning"
+            title: "Remoção do container somente após validar"
+            content: "Mantenha `meu-nginx` em execução até clicar em **Validar Tarefa**. Após a validação aprovada, se desejar remover o container manualmente, execute: `docker rm -f meu-nginx`."
+          - type: "info"
+            title: "Logs em tempo real e shell interativo"
+            content: "Para acompanhar logs ao vivo, use `docker logs -f meu-nginx` (pressione `Ctrl+C` para sair). Para abrir um shell interativo em um container temporário, use `docker run -it --rm ubuntu:24.04 bash` e digite `exit` ao terminar."
+          - type: "tip"
+            title: "Limitação de recursos"
+            content: "Em produção, limite memória e CPU com flags como `--memory=512m` e `--cpus=0.5` para proteger a estabilidade do host."
+        validation:
+          - command: "test \"$(docker inspect -f '{{.State.Running}}' meu-nginx 2>/dev/null)\" = \"true\" && echo 'ok'"
+            expectedOutput: "ok"
+            errorMessage: "O container meu-nginx não está em execução. Execute o docker run da tarefa e só remova o container após validar."
+          - command: "curl -fsS http://localhost:8080 2>/dev/null | grep -qi 'nginx' && echo 'ok'"
+            expectedOutput: "ok"
+            errorMessage: "Não foi possível acessar o Nginx em http://localhost:8080. Verifique se meu-nginx está rodando com -p 8080:80."
+
+      - name: "Trabalhando com Imagens Docker"
+        description: "Baixe imagens com tags específicas e reproduzíveis, liste digests, remova uma imagem de teste registrando evidência e inspecione camadas."
+        steps:
+          - "**Baixando imagens com tags fixadas:** evite depender de <code>latest</code> em produção. Faça o pull das imagens <code>alpine:3.21</code>, <code>busybox:1.37</code> e <code>node:22.14.0-alpine</code>."
+          - '`docker pull alpine:3.21 && docker pull busybox:1.37 && docker pull node:22.14.0-alpine`'
+          - "**Listando imagens e digests:** confira o repositório, a tag, o tamanho e o hash SHA256 (<code>DIGEST</code>) das imagens baixadas localmente."
+          - '`docker images && docker images --digests`'
+          - "**Demonstrando remoção de imagem (docker rmi):** antes de remover <code>busybox:1.37</code>, salve o ID da imagem em <code>/tmp/docker-fundamentos/imagem-removida.txt</code>, remova-a com <code>docker rmi</code> e confirme na listagem que ela não está mais presente."
+          - '`mkdir -p /tmp/docker-fundamentos && docker image inspect -f "{{.Id}}" busybox:1.37 > /tmp/docker-fundamentos/imagem-removida.txt && cat /tmp/docker-fundamentos/imagem-removida.txt && docker rmi busybox:1.37 && docker images`'
+          - "**Inspecionando metadados da imagem Node:** exiba os primeiros campos JSON (arquitetura, sistema operacional, variáveis e entrypoint) da imagem <code>node:22.14.0-alpine</code>."
+          - '`docker inspect node:22.14.0-alpine | head -n 30`'
+          - "**Analisando histórico de camadas:** visualize as camadas que compõem a imagem <code>node:22.14.0-alpine</code> e o tamanho de cada instrução."
+          - '`docker history node:22.14.0-alpine`'
+        tips:
+          - type: "warning"
+            title: "Evite a tag latest em produção"
+            content: "A tag `latest` é mutável e pode apontar para versões diferentes ao longo do tempo. Use tags explícitas como `alpine:3.21` e `node:22.14.0-alpine` para garantir builds reproduzíveis."
+          - type: "info"
+            title: "Imagens oficiais e variantes Alpine"
+            content: "Variantes `-alpine` reduzem drasticamente o tamanho da imagem e a superfície de ataque em comparação com imagens base Debian completas."
+          - type: "tip"
+            title: "Limpeza opcional ao concluir o laboratório"
+            content: "Após clicar em **Validar Tarefa** e concluir o laboratório, você pode limpar todos os recursos criados com: `docker rm -f meu-nginx 2>/dev/null || true; docker rmi alpine:3.21 node:22.14.0-alpine nginx:1.27.4-alpine ubuntu:24.04 hello-world 2>/dev/null || true; rm -rf /tmp/docker-fundamentos`."
+        validation:
+          - command: "docker image inspect alpine:3.21 >/dev/null 2>&1 && docker image inspect node:22.14.0-alpine >/dev/null 2>&1 && echo 'ok'"
+            expectedOutput: "ok"
+            errorMessage: "As imagens alpine:3.21 e node:22.14.0-alpine precisam estar disponíveis localmente."
+          - command: "test -s /tmp/docker-fundamentos/imagem-removida.txt && ! docker image inspect busybox:1.37 >/dev/null 2>&1 && echo 'ok'"
+            expectedOutput: "ok"
+            errorMessage: "Registre o ID de busybox:1.37 em /tmp/docker-fundamentos/imagem-removida.txt e remova a imagem com docker rmi busybox:1.37."

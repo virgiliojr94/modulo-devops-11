@@ -1,0 +1,107 @@
+# Origem: template oficial do projeto Girus (ConfigMap docker-volumes-lab)
+# Projeto upstream: LINUXtips / badtuxx/girus-cli (v0.6.1) — https://github.com/badtuxx/girus-cli
+# Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
+# Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
+# Modificação local (2026-12-08): adequação ao parser LabWorkspace.tsx:renderStep, fixação de tag alpine:3.21, eliminação de falso positivo na Tarefa 1 (movendo limpeza para pós-validação), validação completa na Tarefa 2 e correção do docker volume prune para Docker 28 (-a -f) com evidência prévia na Tarefa 3 (v1.2.2).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docker-volumes-lab
+  namespace: girus
+  labels:
+    app: girus-lab-template
+data:
+  lab.yaml: |
+    name: docker-volumes
+    title: "Persistência de Dados com Docker Volumes"
+    description: "Aprenda a persistir dados de containers usando bind mounts e named volumes, compreendendo como compartilhar arquivos com o host, manter dados após a remoção de containers e gerenciar volumes no Docker."
+    duration: 20m
+    image: "linuxtips/girus-devops:0.1"
+    privileged: true
+    tasks:
+      - name: "Usando Bind Mounts"
+        description: "Mapeie um diretório do host para dentro de um container e comprove a sincronização bidirecional de arquivos entre host e container."
+        steps:
+          - "**O que são Bind Mounts:** um **bind mount** mapeia diretamente um arquivo ou diretório específico do sistema de arquivos do host para dentro do container, mantendo alterações imediatamente visíveis nos dois lados."
+          - "**Preparando o diretório e o arquivo no host:** limpe tentativas anteriores em <code>&#126;/dados_host</code>, crie o diretório e grave o texto inicial em <code>&#126;/dados_host/arquivo_host.txt</code>."
+          - '`rm -rf ~/dados_host && mkdir -p ~/dados_host && printf ''Dados do Host!\n'' > ~/dados_host/arquivo_host.txt && cat ~/dados_host/arquivo_host.txt`'
+          - "**Lendo o arquivo a partir de um container:** monte <code>&#126;/dados_host</code> no caminho <code>/app/data</code> usando a tag fixada <code>alpine:3.21</code> e liste/leia o conteúdo (saída esperada: <code>Dados do Host!</code>)."
+          - '`docker run --rm -v ~/dados_host:/app/data alpine:3.21 ls -l /app/data && docker run --rm -v ~/dados_host:/app/data alpine:3.21 cat /app/data/arquivo_host.txt | tee /tmp/docker-volumes-leitura.txt`'
+          - "**Modificando o arquivo de dentro do container:** sobrescreva <code>/app/data/arquivo_host.txt</code> dentro do container efêmero com <code>Modificado pelo container</code> e confirme no host que a mudança persistiu."
+          - '`docker run --rm -v ~/dados_host:/app/data alpine:3.21 sh -c "printf ''Modificado pelo container\n'' > /app/data/arquivo_host.txt" && cat ~/dados_host/arquivo_host.txt`'
+          - "**Atenção antes de validar:** mantenha o diretório <code>&#126;/dados_host</code> e o arquivo modificado intactos até clicar em **VERIFICAR**."
+        tips:
+          - type: "warning"
+            title: "Limpeza opcional somente após validar"
+            content: "Não remova `~/dados_host` antes de clicar em **VERIFICAR**. Somente após a validação aprovada, caso deseje limpar este diretório antes do fim do lab, execute: `rm -rf ~/dados_host /tmp/docker-volumes-leitura.txt`."
+          - type: "info"
+            title: "Caminho absoluto no host"
+            content: "Em bind mounts com `-v`, use sempre caminho absoluto no host (como `~/dados_host` expandido pelo shell ou `$(pwd)/dados_host`) para evitar que o Docker interprete o nome como um named volume."
+          - type: "tip"
+            title: "Montagem somente leitura"
+            content: "Para impedir que o container altere arquivos do host, adicione `:ro` ao final do mapeamento: `-v ~/dados_host:/app/data:ro`."
+        validation:
+          - command: "test -f /tmp/docker-volumes-leitura.txt && grep -qx 'Dados do Host!' /tmp/docker-volumes-leitura.txt && test -f ~/dados_host/arquivo_host.txt && grep -qx 'Modificado pelo container' ~/dados_host/arquivo_host.txt && echo 'ok'"
+            expectedOutput: "ok"
+            errorMessage: "Crie ~/dados_host/arquivo_host.txt com 'Dados do Host!', leia o arquivo pelo container e altere seu conteúdo para 'Modificado pelo container' antes de validar."
+
+      - name: "Usando Named Volumes"
+        description: "Crie e utilize volumes gerenciados pelo Docker para persistir dados de forma independente da estrutura de diretórios do host."
+        steps:
+          - "**O que são Named Volumes:** **named volumes** são volumes nomeados e gerenciados inteiramente pelo Docker (armazenados em <code>/var/lib/docker/volumes/</code>), sendo a abordagem recomendada para persistência de dados em bancos e serviços."
+          - "**Criando, listando e inspecionando o volume:** remova qualquer versão anterior de <code>meu_volume</code>, crie o volume novamente e inspecione seus metadados."
+          - '`docker volume rm meu_volume 2>/dev/null || true; docker volume create meu_volume && docker volume ls && docker volume inspect meu_volume`'
+          - "**Gravando e lendo em containers distintos:** escreva <code>Dados persistidos no volume</code> em <code>/data/dados.txt</code> usando um container <code>--rm</code> e leia o conteúdo em um segundo container efêmero."
+          - '`docker run --rm -v meu_volume:/data alpine:3.21 sh -c "printf ''Dados persistidos no volume\n'' > /data/dados.txt" && docker run --rm -v meu_volume:/data alpine:3.21 cat /data/dados.txt`'
+          - "**Acrescentando dados ao volume existente:** adicione a linha <code>Linha adicional</code> ao mesmo arquivo e confirme que ambas as linhas permanecem gravadas."
+          - '`docker run --rm -v meu_volume:/data alpine:3.21 sh -c "printf ''Linha adicional\n'' >> /data/dados.txt" && docker run --rm -v meu_volume:/data alpine:3.21 cat /data/dados.txt`'
+        tips:
+          - type: "tip"
+            title: "Vantagens dos Named Volumes"
+            content: "Named volumes são independentes da árvore de diretórios do host, funcionam bem em múltiplos ambientes e integram-se nativamente com Docker Compose."
+          - type: "info"
+            title: "Quando usar Named Volumes vs Bind Mounts"
+            content: "Prefira **named volumes** para dados gerados por aplicações (bancos de dados, filas, uploads) e **bind mounts** para injetar código-fonte ou arquivos de configuração locais."
+          - type: "warning"
+            title: "Acesso aos arquivos internos"
+            content: "Evite manipular arquivos diretamente em `/var/lib/docker/volumes/` no host; interaja com volumes sempre via containers ou ferramentas Docker."
+        validation:
+          - command: >-
+              docker volume inspect meu_volume >/dev/null 2>&1
+              && out=$(docker run --rm -v meu_volume:/data alpine:3.21 cat /data/dados.txt 2>/dev/null)
+              && echo "$out" | grep -qx 'Dados persistidos no volume'
+              && echo "$out" | grep -qx 'Linha adicional'
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Crie meu_volume e grave as linhas 'Dados persistidos no volume' e 'Linha adicional' em /data/dados.txt."
+
+      - name: "Gerenciando Named Volumes"
+        description: "Remova volumes manualmente com docker volume rm e compreenda o comportamento de docker volume prune -a no Docker Engine atual."
+        steps:
+          - "**Removendo um volume específico:** confirme que <code>meu_volume</code> ainda existe, remova-o com <code>docker volume rm</code> e observe o comportamento esperado ao tentar remover um volume inexistente."
+          - '`docker volume ls | grep meu_volume && docker volume rm meu_volume && (docker volume rm volume_inexistente || echo "Erro esperado: volume inexistente")`'
+          - "**Criando volumes temporários com evidência:** crie <code>temp_volume1</code> e <code>temp_volume2</code> e registre os nomes criados em <code>/tmp/docker-volumes/temp-criados.txt</code> antes da limpeza."
+          - '`mkdir -p /tmp/docker-volumes && docker volume create temp_volume1 && docker volume create temp_volume2 && docker volume ls --format "{{.Name}}" | grep "^temp_volume" > /tmp/docker-volumes/temp-criados.txt && cat /tmp/docker-volumes/temp-criados.txt`'
+          - "**Entendendo o prune no Docker Engine 28:** desde o Docker Engine 23+, o comando <code>docker volume prune -f</code> remove **apenas volumes anônimos** não utilizados, preservando volumes nomeados (como <code>temp_volume1</code> e <code>temp_volume2</code>). Para remover também named volumes sem container associado, é obrigatório adicionar <code>-a</code> (<code>--all</code>)."
+          - "**Removendo os volumes temporários com prune -a:** execute <code>docker volume prune -a -f</code> e confirme que os volumes temporários foram eliminados."
+          - '`docker volume prune -a -f && (docker volume ls | grep "temp_volume" || echo "Volumes temporarios removidos")`'
+        tips:
+          - type: "warning"
+            title: "Comportamento do docker volume prune no Docker 28"
+            content: "Por segurança, `docker volume prune -f` não apaga named volumes. Sempre revise com `docker volume ls` antes de executar `docker volume prune -a -f`, pois a remoção é irreversível."
+          - type: "info"
+            title: "Limpeza opcional ao concluir o laboratório"
+            content: "Após clicar em **Validar Tarefa** e concluir o laboratório, remova os diretórios de treino com: `rm -rf /tmp/docker-volumes ~/dados_host`."
+          - type: "tip"
+            title: "Convenções de nomenclatura"
+            content: "Adote prefixos claros (como `app_db_data`, `app_uploads`) para identificar facilmente volumes em produção antes de qualquer limpeza."
+        validation:
+          - command: >-
+              grep -qx 'temp_volume1' /tmp/docker-volumes/temp-criados.txt 2>/dev/null
+              && grep -qx 'temp_volume2' /tmp/docker-volumes/temp-criados.txt 2>/dev/null
+              && ! docker volume inspect meu_volume >/dev/null 2>&1
+              && ! docker volume inspect temp_volume1 >/dev/null 2>&1
+              && ! docker volume inspect temp_volume2 >/dev/null 2>&1
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Confirme a remoção de meu_volume, o registro de temp_volume1/temp_volume2 em /tmp/docker-volumes/temp-criados.txt e a limpeza com docker volume prune -a -f."

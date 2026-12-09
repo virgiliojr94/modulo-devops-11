@@ -1,0 +1,192 @@
+# Origem: template oficial do projeto Girus (ConfigMap docker-fundamentos-redes-lab)
+# Projeto upstream: LINUXtips / badtuxx/girus-cli (v0.6.1) — https://github.com/badtuxx/girus-cli
+# Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
+# Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
+# Modificação local (2026-12-08): adequação ao parser LabWorkspace.tsx:renderStep, fixação de tags de imagem, eliminação de expectedExpression e backticks em expectedOutput, substituição de ip por ifconfig/alpine --network host no ambiente linuxtips/girus-devops:0.1, correção de conflito de nome em web1 e verificação determinística em todas as tarefas (v1.2.2).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docker-fundamentos-redes-lab
+  namespace: girus
+  labels:
+    app: girus-lab-template
+data:
+  lab.yaml: |
+    name: docker-fundamentos-redes
+    title: "Redes no Docker: Conceitos e Implementação"
+    description: "Aprenda os fundamentos de redes no Docker, compreendendo os drivers bridge e host, isolamento por namespaces, resolução DNS automática em redes customizadas e análise de interfaces e regras NAT no sistema."
+    duration: 35m
+    image: "linuxtips/girus-devops:0.1"
+    privileged: true
+    tasks:
+      - name: "Fundamentos de Redes no Docker"
+        description: "Compreenda a arquitetura de rede do Docker (CNM e libnetwork), os drivers padrão disponíveis e inspecione a configuração da rede bridge."
+        steps:
+          - "**Arquitetura de Redes no Docker:** a implementação de rede do Docker segue o **Container Network Model (CNM)** via biblioteca <code>libnetwork</code>, combinando drivers de rede (<code>bridge</code>, <code>host</code>, <code>none</code>, <code>overlay</code>, <code>macvlan</code>) e drivers IPAM para alocação de IPs."
+          - "**Listando as redes padrão:** execute <code>docker network ls</code> para visualizar as três redes criadas automaticamente pelo Docker (<code>bridge</code>, <code>host</code> e <code>none</code>)."
+          - '`docker network ls`'
+          - "**Inspecionando a rede bridge e salvando evidência:** grave a inspeção completa da rede <code>bridge</code> em <code>/tmp/docker-redes/bridge.txt</code> e filtre os campos <code>Driver</code>, <code>Subnet</code> e <code>Gateway</code>."
+          - '`mkdir -p /tmp/docker-redes && docker network inspect bridge > /tmp/docker-redes/bridge.txt && grep -E "\"Driver\"|\"Subnet\"|\"Gateway\"" /tmp/docker-redes/bridge.txt`'
+        tips:
+          - type: "info"
+            title: "Docker e Namespaces de rede"
+            content: "Cada container recebe por padrão seu próprio network namespace no kernel Linux, isolando interfaces, rotas e regras de firewall."
+          - type: "tip"
+            title: "Consultando campos específicos"
+            content: "Você pode extrair apenas a configuração IPAM com: `docker network inspect -f '{{.IPAM.Config}}' bridge`."
+          - type: "warning"
+            title: "Recuperação do daemon Docker no laboratório"
+            content: "Se o daemon Docker não responder, não use `inicia-docker`; execute: `docker info >/dev/null 2>&1 || (sudo dockerd >/tmp/dockerd.log 2>&1 & sleep 3 && docker info)`."
+        validation:
+          - command: >-
+              docker network inspect bridge >/dev/null 2>&1
+              && docker network inspect host >/dev/null 2>&1
+              && docker network inspect none >/dev/null 2>&1
+              && grep -q '"Driver": "bridge"' /tmp/docker-redes/bridge.txt 2>/dev/null
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Confirme as redes padrão com docker network ls e salve a inspeção da rede bridge em /tmp/docker-redes/bridge.txt."
+
+      - name: "Rede Bridge Padrão"
+        description: "Explore a interface docker0, comprove a ausência de DNS automático na bridge padrão, teste conectividade por IP e publique uma porta HTTP."
+        steps:
+          - "**A interface bridge do host:** na rede <code>bridge</code> padrão, o Docker cria a interface virtual <code>docker0</code> (geralmente <code>172.17.0.1/16</code>) no host. Verifique-a usando <code>ifconfig docker0</code>."
+          - '`ifconfig docker0`'
+          - "**IP atribuído a um container na bridge padrão:** execute um container efêmero <code>alpine:3.21</code> e inspecione sua interface <code>eth0</code>."
+          - '`docker run --rm alpine:3.21 ip addr show eth0`'
+          - "**Subindo dois containers na bridge padrão:** limpe restos anteriores e inicie <code>web1</code> e <code>web2</code> com a imagem fixada <code>nginx:1.27.4-alpine</code>."
+          - '`docker rm -f web1 web2 2>/dev/null || true; docker run -d --name web1 nginx:1.27.4-alpine && docker run -d --name web2 nginx:1.27.4-alpine`'
+          - "**Comprovando ausência de DNS automático na bridge padrão:** tente executar <code>ping</code> de <code>web1</code> para o nome <code>web2</code>; a resolução de nome falhará conforme esperado."
+          - '`docker exec web1 ping -c 2 web2 || echo "Esperado: DNS automatico nao existe na bridge padrao"`'
+          - "**Comunicando por IP na bridge padrão:** capture o IP de <code>web2</code> em <code>/tmp/docker-redes/ip-web2.txt</code> e execute <code>ping</code> a partir de <code>web1</code> usando esse endereço IP (saída esperada: <code>2 packets transmitted, 2 packets received</code>)."
+          - '`mkdir -p /tmp/docker-redes && IP_WEB2=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" web2) && echo "$IP_WEB2" > /tmp/docker-redes/ip-web2.txt && echo "IP de web2: $IP_WEB2" && docker exec web1 ping -c 2 "$IP_WEB2"`'
+          - "**Publicando porta sem conflito de nome:** apenas parar um container (<code>docker stop</code>) mantém seu nome reservado. Remova <code>web1</code> com <code>docker rm -f</code>, recrie-o mapeando a porta <code>8080:80</code> e teste o acesso HTTP."
+          - '`docker rm -f web1 && docker run -d --name web1 -p 8080:80 nginx:1.27.4-alpine && sleep 1 && curl -fsS http://localhost:8080 | head -n 5`'
+          - "**Atenção antes de validar:** mantenha <code>web1</code> em execução e o arquivo <code>/tmp/docker-redes/ip-web2.txt</code> preservado até clicar em **Validar Tarefa**."
+        tips:
+          - type: "warning"
+            title: "Limpeza somente após validar"
+            content: "Clique em **Validar Tarefa** antes de remover os containers. Após a validação aprovada, limpe com: `docker rm -f web1 web2`."
+          - type: "info"
+            title: "Por que docker stop não libera o nome"
+            content: "Um container parado ainda ocupa o registro de nome no daemon Docker. É necessário removê-lo com `docker rm` ou `docker rm -f` antes de reutilizar `--name web1`."
+          - type: "tip"
+            title: "Restringindo o endereço publicado"
+            content: "Para aceitar conexões apenas do próprio host, publique a porta com `-p 127.0.0.1:8080:80`."
+        validation:
+          - command: >-
+              test "$(docker network inspect bridge -f '{{.Driver}}' 2>/dev/null)" = "bridge"
+              && ifconfig docker0 2>/dev/null | grep -q 'inet'
+              && test -s /tmp/docker-redes/ip-web2.txt
+              && test "$(docker inspect -f '{{.State.Running}}' web1 2>/dev/null)" = "true"
+              && curl -fsS http://localhost:8080 2>/dev/null | grep -qi 'nginx'
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Confirme docker0 ativa, o IP de web2 salvo em /tmp/docker-redes/ip-web2.txt e o container web1 respondendo em http://localhost:8080."
+
+      - name: "Rede Host"
+        description: "Compreenda o driver host, compartilhe o namespace de rede do host com um container Nginx e reproduza um conflito real na porta 80."
+        steps:
+          - "**O driver host:** com <code>--network host</code>, o container não cria um namespace de rede isolado e compartilha diretamente interfaces, portas e hostname do host, dispensando <code>-p</code>."
+          - "**Preparando ambiente e comparando interfaces:** remova containers de tarefas anteriores, inspecione as interfaces do host com <code>ifconfig</code> e compare com um container <code>alpine:3.21</code> usando <code>--network host</code>."
+          - '`docker rm -f web1 web2 nginx-host nginx-host2 2>/dev/null || true; ifconfig | head -n 20`'
+          - '`docker run --rm --network host alpine:3.21 ifconfig | head -n 20`'
+          - "**Executando Nginx na rede host:** inicie <code>nginx-host</code> com <code>--network host</code>, aguarde 2 segundos e acesse diretamente a porta <code>80</code> em <code>localhost</code>."
+          - '`docker run -d --name nginx-host --network host nginx:1.27.4-alpine && sleep 2 && curl -fsS http://localhost:80 | head -n 5`'
+          - "**Demonstrando conflito de porta na rede host:** tente iniciar um segundo servidor (<code>nginx-host2</code>) também na rede host. Como ambos disputam a porta <code>80</code> do mesmo namespace, <code>nginx-host2</code> falha com <code>Address in use</code> e encerra; aguardamos 4 segundos e registramos os logs em <code>/tmp/docker-redes/conflito-porta.txt</code>."
+          - '`mkdir -p /tmp/docker-redes && docker run -d --name nginx-host2 --network host nginx:1.27.4-alpine && sleep 4 && docker logs nginx-host2 2>&1 | tee /tmp/docker-redes/conflito-porta.txt && docker ps -a --filter name=nginx-host`'
+          - "**Atenção antes de validar:** mantenha <code>nginx-host</code> rodando e o arquivo <code>/tmp/docker-redes/conflito-porta.txt</code> salvo até clicar em **Validar Tarefa**."
+        tips:
+          - type: "warning"
+            title: "Limpeza somente após validar"
+            content: "Após a aprovação em **Validar Tarefa**, remova os dois containers com: `docker rm -f nginx-host nginx-host2`."
+          - type: "warning"
+            title: "Riscos de segurança do modo host"
+            content: "Sem isolamento de rede, o container enxerga serviços locais do host e pode causar colisões de porta. Use `--network host` apenas quando estritamente necessário."
+          - type: "info"
+            title: "Latência vs isolamento"
+            content: "A rede host elimina NAT e pares `veth`, reduzindo sobrecarga de rede ao custo do isolamento."
+        validation:
+          - command: >-
+              test "$(docker run --rm --network host alpine:3.21 hostname)" = "$(hostname)"
+              && docker run --rm --network host alpine:3.21 ip addr | grep -q docker0
+              && test "$(docker inspect -f '{{.State.Running}}' nginx-host 2>/dev/null)" = "true"
+              && curl -fsS http://localhost:80 2>/dev/null | grep -qi 'nginx'
+              && grep -q 'Address in use' /tmp/docker-redes/conflito-porta.txt 2>/dev/null
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Verifique se nginx-host está ativo em http://localhost:80, se --network host compartilha hostname/interfaces e se o conflito foi gravado em /tmp/docker-redes/conflito-porta.txt."
+
+      - name: "Rede Bridge Customizada"
+        description: "Crie redes bridge personalizadas, comprove a resolução DNS automática entre containers, conecte múltiplas redes e limpe os recursos."
+        steps:
+          - "**Por que usar redes bridge customizadas:** ao contrário da bridge padrão, redes criadas com <code>docker network create</code> oferecem **DNS interno automático** pelo nome do container e isolamento lógico entre grupos de serviços."
+          - "**Limpando resíduos anteriores:** remova containers da tarefa anterior e redes customizadas de tentativas prévias antes de começar."
+          - '`docker rm -f nginx-host nginx-host2 web-net1 web-net2 web-net3 2>/dev/null || true; docker network rm minha-rede rede-secundaria minha-rede-customizada 2>/dev/null || true`'
+          - "**Criando redes customizadas:** crie uma rede com configuração padrão (<code>minha-rede</code>) e outra com sub-rede explícita (<code>minha-rede-customizada</code>), listando o resultado."
+          - '`docker network create minha-rede && docker network create --driver bridge --subnet=192.168.10.0/24 --gateway=192.168.10.1 minha-rede-customizada && docker network ls`'
+          - "**Inspecionando a nova rede:** visualize os detalhes IPAM e o driver de <code>minha-rede</code>."
+          - '`docker network inspect minha-rede | head -n 30`'
+          - "**Testando resolução DNS automática:** inicie <code>web-net1</code> e <code>web-net2</code> em <code>minha-rede</code>, execute <code>ping</code> pelo nome e salve a evidência em <code>/tmp/docker-redes/dns-custom.txt</code> (saída esperada: <code>2 packets transmitted, 2 packets received, 0% packet loss</code>)."
+          - '`mkdir -p /tmp/docker-redes && docker run -d --name web-net1 --network minha-rede nginx:1.27.4-alpine && docker run -d --name web-net2 --network minha-rede nginx:1.27.4-alpine && docker exec web-net1 ping -c 2 web-net2 | tee /tmp/docker-redes/dns-custom.txt`'
+          - "**Conectando um container a múltiplas redes:** crie <code>rede-secundaria</code>, inicie <code>web-net3</code> nela, conecte-o também a <code>minha-rede</code> com <code>docker network connect</code> e teste o ping bidirecional entre <code>web-net3</code> e <code>web-net1</code>."
+          - '`docker network create rede-secundaria && docker run -d --name web-net3 --network rede-secundaria nginx:1.27.4-alpine && docker network connect minha-rede web-net3 && docker exec web-net3 ping -c 2 web-net1 && docker exec web-net1 ping -c 2 web-net3`'
+          - "**Desconectando e removendo redes e containers:** desconecte <code>web-net3</code> de <code>minha-rede</code> e remova todos os containers e redes customizadas criados nesta tarefa."
+          - '`docker network disconnect minha-rede web-net3 && docker rm -f web-net1 web-net2 web-net3 && docker network rm minha-rede rede-secundaria minha-rede-customizada`'
+        tips:
+          - type: "tip"
+            title: "Melhor prática em produção"
+            content: "Prefira sempre redes bridge customizadas (ou gerenciadas pelo Docker Compose) em vez da bridge padrão, garantindo isolamento e descoberta de serviços por DNS."
+          - type: "info"
+            title: "Segmentação em camadas"
+            content: "Conectar apenas um proxy reverso ou API à rede de frontend e à rede de banco de dados implementa segmentação entre camadas."
+          - type: "warning"
+            title: "Planejamento de subnets"
+            content: "Ao definir `--subnet` manualmente, evite faixas que colidam com a rede do host, VPNs ou outras bridges existentes."
+        validation:
+          - command: >-
+              grep -q '2 packets transmitted, 2' /tmp/docker-redes/dns-custom.txt 2>/dev/null
+              && grep -q '0% packet loss' /tmp/docker-redes/dns-custom.txt 2>/dev/null
+              && ! docker network inspect minha-rede >/dev/null 2>&1
+              && docker network create test-net-girus >/dev/null
+              && docker network rm test-net-girus >/dev/null
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Registre o ping DNS em /tmp/docker-redes/dns-custom.txt e remova web-net1, web-net2, web-net3 e as redes customizadas antes de validar."
+
+      - name: "Análise Avançada de Redes Docker"
+        description: "Inspecione interfaces bridge, pares veth, namespaces de rede e regras de NAT no iptables."
+        steps:
+          - "**Inspecionando a bridge no nível do kernel:** o utilitário <code>ip</code> não vem instalado no shell do pod do laboratório, mas está disponível via <code>ifconfig</code> no host e executando <code>alpine:3.21</code> com <code>--network host</code>."
+          - "**Verificando docker0 e bridges do host:** inspecione <code>docker0</code> via <code>ifconfig</code> e via <code>alpine:3.21</code> no namespace do host."
+          - '`ifconfig docker0`'
+          - '`docker run --rm --network host alpine:3.21 ip addr show docker0`'
+          - '`docker run --rm --network host alpine:3.21 ip link show | grep -E "docker0|br-" || true`'
+          - "**Criando container para inspecionar eth0 e SandboxKey:** inicie <code>container-teste</code>, observe sua interface <code>eth0</code> interna e salve o caminho do namespace de rede (<code>SandboxKey</code>) em <code>/tmp/docker-redes/netns.txt</code>."
+          - '`docker rm -f container-teste 2>/dev/null || true; docker run -d --name container-teste nginx:1.27.4-alpine && docker exec container-teste ip link show eth0`'
+          - '`mkdir -p /tmp/docker-redes && docker inspect -f "{{.NetworkSettings.SandboxKey}}" container-teste | tee /tmp/docker-redes/netns.txt`'
+          - "**Listando interfaces veth no host:** enquanto <code>container-teste</code> está ativo, liste os pares <code>veth</code> no namespace do host usando <code>alpine:3.21</code>."
+          - '`docker run --rm --network host alpine:3.21 ip link show | grep -A1 veth | head -n 20`'
+          - "**Inspecionando regras de NAT no iptables:** observe as regras <code>MASQUERADE</code> e <code>DNAT</code> configuradas pelo Docker para saída à internet e redirecionamento de portas."
+          - '`sudo iptables -t nat -L -n | grep -E "MASQUERADE|DNAT" | head -n 20`'
+          - "**Removendo container-teste:** finalize removendo o container de diagnóstico criado nesta etapa."
+          - '`docker rm -f container-teste`'
+        tips:
+          - type: "info"
+            title: "BusyBox ip versus iproute2 completo"
+            content: "A imagem `alpine:3.21` traz a versão BusyBox de `ip`, que não aceita filtros como `type bridge` ou `type veth`. Por isso filtramos com `grep`. Caso queira usar os filtros do `iproute2`, execute `docker run --rm --network host alpine:3.21 sh -c 'apk add --no-cache -q iproute2 && ip link show type bridge'`."
+          - type: "warning"
+            title: "Não altere regras do Docker manualmente"
+            content: "Evite editar interfaces `docker0`, `veth` ou regras de `iptables` manualmente; o daemon Docker gerencia esses objetos automaticamente."
+          - type: "tip"
+            title: "Limpeza opcional ao final do laboratório"
+            content: "Após clicar em **Validar Tarefa** e concluir o laboratório, você pode remover os arquivos de evidência com: `rm -rf /tmp/docker-redes`."
+        validation:
+          - command: >-
+              ifconfig docker0 2>/dev/null | grep -q 'UP'
+              && ifconfig docker0 2>/dev/null | grep -q 'inet'
+              && grep -q '/var/run/docker/netns' /tmp/docker-redes/netns.txt 2>/dev/null
+              && ! docker inspect container-teste >/dev/null 2>&1
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Confirme que docker0 está ativa com IP, /tmp/docker-redes/netns.txt contém o SandboxKey e container-teste foi removido."
