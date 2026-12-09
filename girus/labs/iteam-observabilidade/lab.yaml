@@ -9,65 +9,80 @@ data:
   lab.yaml: |
     name: iteam-observabilidade
     title: ITEAM — Logs, métricas e diagnóstico
-    description: Treine requisições, logs, recursos e recuperação em Nginx local.
+    description: Treine requisições, logs, métricas e recuperação em Nginx local nativo, sem depender de Docker.
     duration: 35m
-    image: linuxtips/girus-devops:0.1
-    privileged: true
+    image: nginx:1.27.4
+    privileged: false
     tasks:
     - name: Sinais
-      description: Observe a resposta HTTP, os logs e o consumo de recursos.
+      description: Observe a resposta HTTP, os logs e as métricas no Nginx local.
       steps:
-      - Confirme que o daemon Docker está ativo no laboratório. Se necessário, o comando executará <code>inicia-docker</code> automaticamente.
-      - '`docker info >/dev/null 2>&1 || inicia-docker`'
-      - Remova qualquer container residual com o nome <code>iteam-obs</code> e suba um novo container Nginx expondo a porta local <code>18080</code>. Utilize somente este container de treino.
-      - '`docker rm -f iteam-obs 2>/dev/null; docker run -d --name iteam-obs -p 18080:80 nginx:alpine`'
-      - Faça uma requisição HTTP na rota raiz para confirmar que o servidor responde com status <code>HTTP 200</code>.
-      - '`curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost:18080/`'
-      - Faça uma requisição para a rota inexistente <code>/inexistente-iteam</code> para gerar um erro <code>HTTP 404</code> real nos registros de acesso.
-      - '`curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost:18080/inexistente-iteam`'
-      - Inspecione os logs do container <code>iteam-obs</code>. Os logs registram **eventos** discretos no tempo (neste caso, cada requisição <code>200</code> e <code>404</code> recebida).
-      - '`docker logs iteam-obs`'
-      - Inspecione o consumo instantâneo de CPU, memória e rede do container. Diferente dos logs (eventos pontuais), os valores apresentados aqui são **métricas** — medições numéricas de recursos ao longo do tempo.
-      - '`docker stats --no-stream iteam-obs`'
+      - '**Passo 1 — Verificar pré-requisitos nativos:** este laboratório usa diretamente o servidor Nginx e o cliente HTTP <code>curl</code> instalados na imagem <code>nginx:1.27.4</code>. O resultado esperado é a exibição das versões <code>nginx/1.27.4</code> e <code>curl</code>.'
+      - '`nginx -v && curl --version | head -n 1`'
+      - '**Passo 2 — Configurar e iniciar o Nginx local:** crie um diretório limpo em <code>/tmp/iteam-obs</code>, grave a configuração mínima em <code>/tmp/iteam-obs/nginx.conf</code> (porta <code>127.0.0.1:18080</code>, logs em arquivo e métricas em <code>/nginx_status</code>) e inicie o processo. O resultado esperado é a exibição do PID ativo do Nginx.'
+      - '`if [ -f /tmp/iteam-obs/nginx.pid ] && [ -f /tmp/iteam-obs/nginx.conf ]; then nginx -c /tmp/iteam-obs/nginx.conf -s stop 2>/dev/null || true; fi && rm -rf /tmp/iteam-obs && mkdir -p /tmp/iteam-obs && printf ''pid /tmp/iteam-obs/nginx.pid;\nevents {}\nhttp {\n  access_log /tmp/iteam-obs/access.log;\n  error_log /tmp/iteam-obs/error.log;\n  server {\n    listen 127.0.0.1:18080;\n    location / {\n      root /usr/share/nginx/html;\n      index index.html;\n    }\n    location /nginx_status {\n      stub_status;\n    }\n  }\n}\n'' > /tmp/iteam-obs/nginx.conf && nginx -c /tmp/iteam-obs/nginx.conf && sleep 1 && echo "Nginx ativo com PID $(cat /tmp/iteam-obs/nginx.pid)"`'
+      - '**Passo 3 — Gerar requisição HTTP 200:** faça uma requisição HTTP na rota raiz para confirmar que o servidor responde normalmente com <code>HTTP 200</code>.'
+      - '`curl -fsS -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18080/`'
+      - '**Passo 4 — Gerar requisição HTTP 404:** faça uma requisição para a rota inexistente <code>/inexistente-iteam</code> para registrar um erro <code>HTTP 404</code> real no log de acesso.'
+      - '`curl -sS -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18080/inexistente-iteam`'
+      - '**Passo 5 — Inspecionar logs (eventos discretos):** leia o arquivo <code>/tmp/iteam-obs/access.log</code>. Os **logs** registram eventos pontuais no tempo (neste caso, cada requisição <code>200</code> e <code>404</code> atendida).'
+      - '`cat /tmp/iteam-obs/access.log`'
+      - '**Passo 6 — Inspecionar métricas (medições numéricas):** consulte o endpoint <code>/nginx_status</code> e os dados do processo em <code>/proc</code>. Diferente dos logs, as **métricas** apresentam medições numéricas ao longo do tempo (conexões ativas, total de requisições e memória residente <code>VmRSS</code>).'
+      - '`curl -fsS http://127.0.0.1:18080/nginx_status && grep -E ''^(Name|Pid|VmRSS):'' "/proc/$(cat /tmp/iteam-obs/nginx.pid)/status"`'
       validation:
       - command: >-
-          running=$(docker inspect -f '{{.State.Running}}' iteam-obs)
-          && test "$running" = "true"
-          && logs=$(docker logs iteam-obs 2>&1)
-          && echo "$logs" | grep -q "GET /inexistente-iteam.* 404 "
-          && code=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:18080/)
+          test -f /tmp/iteam-obs/nginx.pid
+          && pid=$(tr -d ' \r\n' < /tmp/iteam-obs/nginx.pid)
+          && case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
+          && kill -0 "$pid" 2>/dev/null
+          && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q nginx
+          && test -f /tmp/iteam-obs/access.log
+          && grep -q "GET /inexistente-iteam.* 404 " /tmp/iteam-obs/access.log
+          && code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)
           && test "$code" = "200"
+          && curl -fsS http://127.0.0.1:18080/nginx_status | grep -q "Active connections"
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Suba iteam-obs, gere um 404 em /inexistente-iteam e confirme HTTP 200 na raiz.
+        errorMessage: Suba o Nginx com /tmp/iteam-obs/nginx.conf na porta 18080, gere HTTP 404 em /inexistente-iteam, confirme HTTP 200 na raiz e consulte /nginx_status.
     - name: Incidente e recuperação
-      description: Simule indisponibilidade real, diagnostique e restaure o serviço.
+      description: Simule indisponibilidade real, diagnostique, recupere o serviço e registre o relatório do incidente.
       steps:
-      - Pare o container <code>iteam-obs</code> para simular uma indisponibilidade real do serviço.
-      - '`docker stop iteam-obs`'
-      - Tente acessar a porta <code>18080</code> para observar a falha de conexão com o serviço fora do ar (o sufixo <code>|| true</code> evita erro fatal ao copiar).
-      - '`curl -sv http://localhost:18080/ || true`'
-      - Liste todos os containers filtrando por <code>iteam-obs</code> para diagnosticar o estado <code>Exited</code>.
-      - '`docker ps -a --filter name=iteam-obs`'
-      - Recupere o serviço iniciando novamente o container parado <code>iteam-obs</code>.
-      - '`docker start iteam-obs`'
-      - Confirme que a aplicação voltou a responder normalmente com status <code>HTTP 200</code> na rota raiz.
-      - '`curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost:18080/`'
-      - "Registre em suas anotações o **sintoma** (conexão recusada na porta <code>18080</code>), a **hipótese** (container parado), a **correção** (<code>docker start iteam-obs</code>) e o **resultado** (retorno <code>HTTP 200</code>). Nota conceitual: **traces** acompanham o trajeto de uma requisição entre múltiplos serviços; neste laboratório local não há rastreamento distribuído."
-      - "Clique em **Validar Tarefa** agora. **Não** remova o container <code>iteam-obs</code> antes da aprovação, pois o validador inspeciona o container em execução e seu histórico de parada. Somente após validar, utilize o comando da dica **Limpeza final após aprovação** abaixo."
+      - '**Pré-requisito:** esta tarefa depende do arquivo <code>/tmp/iteam-obs/nginx.conf</code> e do Nginx em execução na porta <code>18080</code> configurados na tarefa anterior (**Sinais**). Se o arquivo não existir, conclua primeiro a tarefa **Sinais**.'
+      - '**Passo 1 — Registrar o PID atual antes do incidente:** salve o PID do processo Nginx ativo em <code>/tmp/iteam-obs/pid-antes.txt</code> para comprovar posteriormente a parada e o reinício real do serviço.'
+      - '`cp /tmp/iteam-obs/nginx.pid /tmp/iteam-obs/pid-antes.txt && echo "PID antes do incidente: $(cat /tmp/iteam-obs/pid-antes.txt)"`'
+      - '**Passo 2 — Simular indisponibilidade real:** envie o sinal de parada para o processo Nginx configurado em <code>/tmp/iteam-obs/nginx.conf</code>.'
+      - '`nginx -c /tmp/iteam-obs/nginx.conf -s stop && sleep 1`'
+      - '**Passo 3 — Observar o sintoma:** tente acessar a porta <code>18080</code> para confirmar a falha de conexão (<code>Connection refused</code>). O sufixo <code>|| true</code> evita erro fatal ao copiar.'
+      - '`curl -sv http://127.0.0.1:18080/ || true`'
+      - '**Passo 4 — Diagnosticar ausência do processo:** verifique se o arquivo PID ainda existe ou se o processo correspondente continua ativo no sistema.'
+      - '`test -f /tmp/iteam-obs/nginx.pid && kill -0 "$(cat /tmp/iteam-obs/nginx.pid)" 2>/dev/null && echo "ativo" || echo "Servico parado (PID ausente)"`'
+      - '**Passo 5 — Recuperar o serviço:** inicie o Nginx novamente com <code>/tmp/iteam-obs/nginx.conf</code> e confira o novo PID gerado.'
+      - '`nginx -c /tmp/iteam-obs/nginx.conf && sleep 1 && echo "Novo PID ativo: $(cat /tmp/iteam-obs/nginx.pid)"`'
+      - '**Passo 6 — Confirmar recuperação HTTP:** faça uma requisição na rota raiz e confirme o retorno <code>HTTP 200</code>.'
+      - '`curl -fsS -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18080/`'
+      - '**Passo 7 — Registrar o relatório do incidente:** grave em <code>/tmp/iteam-obs/relatorio-incidente.txt</code> os campos **Sintoma**, **Hipótese**, **Correção** e **Resultado**. Nota conceitual: **traces** acompanham o trajeto de uma requisição entre múltiplos serviços; neste laboratório local não há rastreamento distribuído.'
+      - '`printf ''Sintoma: conexao recusada na porta 18080\nHipotese: processo nginx parado\nCorrecao: nginx -c /tmp/iteam-obs/nginx.conf\nResultado: HTTP 200 restaurado\n'' > /tmp/iteam-obs/relatorio-incidente.txt && cat /tmp/iteam-obs/relatorio-incidente.txt`'
+      - 'Clique em **Validar Tarefa** agora. **Não** pare o Nginx nem remova <code>/tmp/iteam-obs</code> antes da aprovação, pois o validador verifica o novo PID em execução e o relatório gravado. Somente após validar, utilize o comando da dica **Limpeza final após aprovação** abaixo.'
       tips:
       - type: warning
         title: Limpeza final após aprovação
-        content: "Execute o comando abaixo **somente após** clicar em Validar Tarefa e receber a aprovação desta etapa, caso contrário o validador falhará por não encontrar o container `iteam-obs`: `docker rm -f iteam-obs`"
+        content: "Execute o comando abaixo **somente após** clicar em Validar Tarefa e receber a aprovação desta etapa, caso contrário o validador falhará: `nginx -c /tmp/iteam-obs/nginx.conf -s stop 2>/dev/null || true; rm -rf /tmp/iteam-obs`"
       validation:
       - command: >-
-          running=$(docker inspect -f '{{.State.Running}}' iteam-obs)
-          && test "$running" = "true"
-          && finished=$(docker inspect -f '{{.State.FinishedAt}}' iteam-obs)
-          && test -n "$finished"
-          && ! echo "$finished" | grep -q '^0001-'
-          && code=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:18080/)
+          test -f /tmp/iteam-obs/pid-antes.txt
+          && test -f /tmp/iteam-obs/nginx.pid
+          && pid_old=$(tr -d ' \r\n' < /tmp/iteam-obs/pid-antes.txt)
+          && pid_new=$(tr -d ' \r\n' < /tmp/iteam-obs/nginx.pid)
+          && case "$pid_old" in ''|*[!0-9]*) exit 1 ;; esac
+          && case "$pid_new" in ''|*[!0-9]*) exit 1 ;; esac
+          && test "$pid_old" != "$pid_new"
+          && kill -0 "$pid_new" 2>/dev/null
+          && tr '\0' ' ' < "/proc/$pid_new/cmdline" | grep -q nginx
+          && test -s /tmp/iteam-obs/relatorio-incidente.txt
+          && grep -q "Sintoma" /tmp/iteam-obs/relatorio-incidente.txt
+          && grep -q "Correcao" /tmp/iteam-obs/relatorio-incidente.txt
+          && code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)
           && test "$code" = "200"
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Pare o container (docker stop iteam-obs), recupere-o (docker start iteam-obs) e confirme HTTP 200 antes de removê-lo.
+        errorMessage: Conclua primeiro a tarefa Sinais, registre /tmp/iteam-obs/pid-antes.txt, pare e reinicie o Nginx (novo PID), grave /tmp/iteam-obs/relatorio-incidente.txt e confirme HTTP 200 antes de limpar o ambiente.
