@@ -12,10 +12,40 @@ errors = []
 EXPECTED_LABS = {
     'iteam-git',
     'linux-comandos-basicos',
+    'docker-fundamentos',
+    'docker-fundamentos-redes',
+    'docker-volumes',
+    'docker-compose',
+    'iteam-ci-local',
+    'iteam-terraform-local',
+    'kubernetes-fundamentos',
+    'iteam-kubernetes',
+    'iteam-observabilidade',
+}
+
+GPL_PATCHED_LABS = (
+    'linux-comandos-basicos',
+    'docker-fundamentos',
+    'docker-fundamentos-redes',
+    'docker-volumes',
+    'docker-compose',
+    'kubernetes-fundamentos',
+)
+
+NON_PRIVILEGED_LABS = {
+    'iteam-git',
     'iteam-ci-local',
     'iteam-terraform-local',
     'iteam-kubernetes',
     'iteam-observabilidade',
+    'kubernetes-fundamentos',
+}
+
+DOCKER_PRIVILEGED_LABS = {
+    'docker-fundamentos',
+    'docker-fundamentos-redes',
+    'docker-volumes',
+    'docker-compose',
 }
 
 
@@ -68,14 +98,14 @@ for doc_name in ('README.md', 'PROFESSOR.md', 'FONTES.md', 'aula-07/README.md'):
 aula07 = (root / 'aula-07/README.md').read_text(encoding='utf-8')
 require('70 minutos' in aula07 and '10 minutos' in aula07 and '160 minutos' in aula07, 'aula-07/README.md deve alinhar 70 min teoria, 10 min preparação e 160 min prática')
 
-linux_license = root / 'girus/labs/linux-comandos-basicos/LICENSE'
-require(linux_license.is_file(), 'Cópia integral da GPL-3.0 ausente em girus/labs/linux-comandos-basicos/LICENSE')
-if linux_license.is_file():
-    lic_text = linux_license.read_text(encoding='utf-8')
-    require('GNU GENERAL PUBLIC LICENSE' in lic_text and 'Version 3' in lic_text, 'LICENSE em linux-comandos-basicos deve conter GPL v3')
-
-linux_raw = (root / 'girus/labs/linux-comandos-basicos/lab.yaml').read_text(encoding='utf-8')
-require('GPL-3.0' in linux_raw and '2026-12-08' in linux_raw, 'linux-comandos-basicos/lab.yaml deve conter aviso GPL-3.0 e data da modificação')
+for gpl_lab in GPL_PATCHED_LABS:
+    gpl_license = root / f'girus/labs/{gpl_lab}/LICENSE'
+    require(gpl_license.is_file(), f'Cópia integral da GPL-3.0 ausente em girus/labs/{gpl_lab}/LICENSE')
+    if gpl_license.is_file():
+        lic_text = gpl_license.read_text(encoding='utf-8')
+        require('GNU GENERAL PUBLIC LICENSE' in lic_text and 'Version 3' in lic_text, f'LICENSE em {gpl_lab} deve conter GPL v3')
+    gpl_raw = (root / f'girus/labs/{gpl_lab}/lab.yaml').read_text(encoding='utf-8')
+    require('GPL-3.0' in gpl_raw and '2026-12-08' in gpl_raw, f'{gpl_lab}/lab.yaml deve conter aviso GPL-3.0 e data da modificação')
 
 labs = sorted((root / 'girus/labs').glob('*/lab.yaml'))
 found_lab_names = {p.parent.name for p in labs}
@@ -88,6 +118,28 @@ PLAIN_TEXT_FORBIDDEN_RE = re.compile(r'(`|\*\*|__|</?[a-zA-Z][^>]*>)')
 STEP_COMMAND_ONLY_RE = re.compile(r'^`[^`]+`$')
 PLACEHOLDER_RE = re.compile(r'\[(PID|nome|padrão|url|arquivo)\]', re.IGNORECASE)
 BARE_NON_CMD_RE = re.compile(r'^(/|\.|-[a-zA-Z0-9]|[^\s]+\.(md|txt|js|tf|ya?ml)$)')
+
+
+def has_bang_in_double_quotes(cmd: str) -> bool:
+    in_sq = False
+    in_dq = False
+    esc = False
+    for ch in cmd:
+        if esc:
+            esc = False
+            continue
+        if ch == '\\' and not in_sq:
+            esc = True
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            continue
+        if ch == '!' and in_dq:
+            return True
+    return False
 
 
 def check_plain_text(value, label):
@@ -145,15 +197,28 @@ for path in labs:
                             syn.returncode == 0,
                             f'Sintaxe bash inválida em comando copiável {path.parent.name} T{t_idx} S{s_idx}: {syn.stderr.strip()}',
                         )
+                        require(
+                            not has_bang_in_double_quotes(cmd),
+                            f'Exclamação (!) dentro de aspas duplas dispara history expansion no Bash interativo em {path.parent.name} T{t_idx} S{s_idx}: {cmd!r}',
+                        )
+                else:
+                    require(
+                        step.count('~') < 2,
+                        f'Múltiplos tiles (~) em passo explicativo disparam strikethrough no marked() em {path.parent.name} T{t_idx} S{s_idx}: use &#126;',
+                    )
             require(cmd_count > 0, f'Tarefa sem nenhum comando copiável Classe B: {path.parent.name} T{t_idx}')
             for tip_idx, tip in enumerate(task.get('tips') or [], 1):
                 check_plain_text(tip.get('title', ''), f'{path.parent.name}.tasks[{t_idx}].tips[{tip_idx}].title')
             for check in task['validation']:
                 require(all(check.get(k) for k in ('command', 'expectedOutput', 'errorMessage')), str(path))
-        if inner['name'] in ('iteam-git', 'iteam-terraform-local'):
+                require('expectedExpression' not in check, f'Campo expectedExpression não suportado pelo girus-backend em {path.parent.name} T{t_idx}')
+                require('`' not in str(check.get('expectedOutput', '')), f'expectedOutput não pode conter crases em {path.parent.name} T{t_idx}')
+                vsyn = subprocess.run(['sh', '-n', '-c', str(check.get('command', ''))], capture_output=True, text=True)
+                require(vsyn.returncode == 0, f'Sintaxe sh inválida no validador de {path.parent.name} T{t_idx}: {vsyn.stderr.strip()}')
+        if inner['name'] in NON_PRIVILEGED_LABS:
             require(inner.get('privileged') is False, f'{inner["name"]} deve usar privileged: false')
-        if inner['name'] == 'iteam-kubernetes':
-            require(inner.get('privileged') is True, 'iteam-kubernetes deve declarar privileged: true')
+        if inner['name'] in DOCKER_PRIVILEGED_LABS:
+            require(inner.get('privileged') is True, f'{inner["name"]} deve declarar privileged: true')
     except (ValueError, KeyError, TypeError, StopIteration, yaml.YAMLError) as ex:
         errors.append(f'{path}: {ex}')
 

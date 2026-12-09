@@ -4,15 +4,16 @@
 Extrai os comandos reais de `validation[].command` diretamente dos ConfigMaps,
 executa-os em diretórios temporários isolados capturando códigos de saída reais
 e verifica ausência de falsos positivos (estados iniciais, erros suprimidos,
-arquivos residuais e transições de estado).
+arquivos residuais, sessões cruzadas e transições de estado).
 
 Não executa Girus, Docker, Terraform ou Kubernetes reais (homologação funcional
 permanece BLOCKED até execução em ambiente com Girus instalado).
 """
 
-from pathlib import Path
+import base64
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
@@ -23,6 +24,20 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+
+ALL_ELEVEN_LABS = [
+    'iteam-git',
+    'linux-comandos-basicos',
+    'docker-fundamentos',
+    'docker-fundamentos-redes',
+    'docker-volumes',
+    'docker-compose',
+    'iteam-ci-local',
+    'iteam-terraform-local',
+    'kubernetes-fundamentos',
+    'iteam-kubernetes',
+    'iteam-observabilidade',
+]
 
 
 def load_lab(lab_name: str) -> dict:
@@ -52,6 +67,10 @@ def run_validator(command: str, *, cwd: Path, env: dict | None = None, replaceme
 def write_executable(path: Path, content: str):
     path.write_text(content, encoding='utf-8')
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def current_hostname() -> str:
+    return subprocess.check_output(['hostname'], text=True).strip()
 
 
 class TestIteamGitValidators(unittest.TestCase):
@@ -129,6 +148,9 @@ class TestIteamCiLocalValidators(unittest.TestCase):
         cls.t2_cmd = cls.lab['tasks'][1]['validation'][0]['command']
 
     def test_ci_local_positive_and_negative(self):
+        self.assertEqual(self.lab['image'], 'node:22.14.0-bookworm')
+        self.assertFalse(self.lab['privileged'])
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             proj = tmp_path / 'iteam-ci'
@@ -150,7 +172,7 @@ class TestIteamCiLocalValidators(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # Restaura status.js e conclui build/testes reais
+            # Restaura status.js e conclui build/testes reais com node/npm nativos
             (proj / 'src' / 'status.js').write_text(orig_status, encoding='utf-8')
             subprocess.run(['npm', 'ci'], cwd=str(proj), check=True, capture_output=True)
             subprocess.run(['npm', 'test'], cwd=str(proj), check=True, capture_output=True)
@@ -161,7 +183,7 @@ class TestIteamCiLocalValidators(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(out, 'ITEAM_OK')
 
-            # T2 NEGATIVO (falso positivo anterior): logo após T1 sem falha controlada registrada
+            # T2 NEGATIVO: logo após T1 sem falha controlada registrada
             rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, replacements=repl)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
@@ -198,25 +220,21 @@ class TestIteamCiLocalValidators(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T2 POSITIVO: restauração real com npm test passando
+            # T2 POSITIVO: restauração real com npm test nativo passando
             (proj / 'src' / 'status.js').write_text(orig_status, encoding='utf-8')
             rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, replacements=repl)
             self.assertEqual(rc, 0)
             self.assertEqual(out, 'ITEAM_OK')
 
-            # Fallback Docker (sem node no PATH): erro real do daemon (rc=125) não é suprimido
+            # T2 NEGATIVO: sem npm disponível no PATH (sem fallback Docker) deve falhar sem falso positivo
             bin_dir = tmp_path / 'no-node-bin'
             bin_dir.mkdir()
             for util in ('test', 'grep', 'tr', 'sh', 'echo', 'env'):
                 found = shutil.which(util)
                 if found:
                     os.symlink(found, bin_dir / util)
-            write_executable(
-                bin_dir / 'docker',
-                '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 125\n',
-            )
             rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env={'PATH': str(bin_dir)}, replacements=repl)
-            self.assertEqual(rc, 125)
+            self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
 
@@ -360,125 +378,187 @@ class TestIteamObservabilidadeValidators(unittest.TestCase):
         cls.t1_cmd = cls.lab['tasks'][0]['validation'][0]['command']
         cls.t2_cmd = cls.lab['tasks'][1]['validation'][0]['command']
 
-    def _make_shims(self, bin_dir: Path, cfg_file: Path):
-        write_executable(
-            bin_dir / 'docker',
-            f"""#!/usr/bin/env python3
-import json, sys
-cfg = json.loads(open({str(cfg_file)!r}).read())
-args = sys.argv[1:]
-if cfg['docker_rc'] != 0:
-    sys.stderr.write('Cannot connect to the Docker daemon\\n')
-    sys.exit(cfg['docker_rc'])
-if args[:1] == ['inspect']:
-    fmt = args[2] if len(args) > 2 else ''
-    if 'Running' in fmt:
-        print(cfg['running'])
-        sys.exit(0)
-    if 'FinishedAt' in fmt:
-        print(cfg['finished_at'])
-        sys.exit(0)
-if args[:1] == ['logs']:
-    print(cfg['logs'])
-    sys.exit(0)
-sys.exit(1)
-""",
-        )
+    def _make_curl_shim(self, bin_dir: Path, cfg_file: Path):
         write_executable(
             bin_dir / 'curl',
             f"""#!/usr/bin/env python3
 import json, sys
 cfg = json.loads(open({str(cfg_file)!r}).read())
+args = sys.argv[1:]
 if cfg['curl_rc'] != 0:
     sys.stderr.write('curl: connection refused\\n')
     sys.exit(cfg['curl_rc'])
+if any('/nginx_status' in a for a in args):
+    print(cfg['status_body'])
+    sys.exit(0)
 sys.stdout.write(str(cfg['http_code']))
 sys.exit(0)
 """,
         )
 
     def test_observabilidade_positive_and_negative(self):
+        self.assertEqual(self.lab['image'], 'nginx:1.27.4')
+        self.assertFalse(self.lab['privileged'])
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            obs_dir = tmp_path / 'iteam-obs'
             bin_dir = tmp_path / 'bin'
             bin_dir.mkdir()
             cfg_file = tmp_path / 'obs_mock.json'
-            self._make_shims(bin_dir, cfg_file)
+            self._make_curl_shim(bin_dir, cfg_file)
             env = {'PATH': f"{bin_dir}:{os.environ['PATH']}"}
+            repl = {'/tmp/iteam-obs': str(obs_dir)}
 
             def set_cfg(**kwargs):
                 base = {
-                    'docker_rc': 0,
-                    'running': 'true',
-                    'finished_at': '0001-01-01T00:00:00Z',
-                    'logs': '127.0.0.1 - - "GET / HTTP/1.1" 200 615\n127.0.0.1 - - "GET /inexistente-iteam HTTP/1.1" 404 153',
                     'curl_rc': 0,
                     'http_code': '200',
+                    'status_body': 'Active connections: 1 \nserver accepts handled requests\n 2 2 2 \nReading: 0 Writing: 1 Waiting: 0 ',
                 }
                 base.update(kwargs)
                 cfg_file.write_text(json.dumps(base), encoding='utf-8')
 
-            # T1 NEGATIVO: docker daemon indisponível
-            set_cfg(docker_rc=1)
-            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env)
-            self.assertNotEqual(rc, 0)
-            self.assertNotEqual(out, 'ITEAM_OK')
+            procs = []
+            try:
+                set_cfg()
 
-            # T1 NEGATIVO: sem 404 nos logs
-            set_cfg(logs='127.0.0.1 - - "GET / HTTP/1.1" 200 615')
-            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env)
-            self.assertNotEqual(rc, 0)
-            self.assertNotEqual(out, 'ITEAM_OK')
+                # T1 NEGATIVO: estado inicial limpo (sem nginx.pid nem access.log)
+                rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T1 NEGATIVO: HTTP 500 na raiz
-            set_cfg(http_code='500')
-            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env)
-            self.assertNotEqual(rc, 0)
-            self.assertNotEqual(out, 'ITEAM_OK')
+                # T2 NEGATIVO: estado inicial limpo
+                rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T1 POSITIVO
-            set_cfg()
-            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env)
-            self.assertEqual(rc, 0)
-            self.assertEqual(out, 'ITEAM_OK')
+                obs_dir.mkdir()
+                (obs_dir / 'access.log').write_text(
+                    '127.0.0.1 - - "GET / HTTP/1.1" 200 615\n127.0.0.1 - - "GET /inexistente-iteam HTTP/1.1" 404 153\n',
+                    encoding='utf-8',
+                )
 
-            # T2 NEGATIVO (regressão de falso positivo!): container nunca parado (FinishedAt=0001-...)
-            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env)
-            self.assertNotEqual(rc, 0)
-            self.assertNotEqual(out, 'ITEAM_OK')
+                # T1 NEGATIVO: processo sem 'nginx' em /proc/$pid/cmdline (sleep comum)
+                non_nginx = subprocess.Popen(['sleep', '30'])
+                procs.append(non_nginx)
+                (obs_dir / 'nginx.pid').write_text(f'{non_nginx.pid}\n', encoding='utf-8')
+                rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T2 NEGATIVO: container parado (Running=false)
-            set_cfg(running='false', finished_at='2026-12-08T15:00:00Z', curl_rc=7)
-            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env)
-            self.assertNotEqual(rc, 0)
-            self.assertNotEqual(out, 'ITEAM_OK')
+                # Inicia processo real com argv[0]='nginx' via bash exec -a nginx
+                nginx_p1 = subprocess.Popen(['bash', '-c', 'exec -a nginx sleep 30'])
+                procs.append(nginx_p1)
+                (obs_dir / 'nginx.pid').write_text(f'{nginx_p1.pid}\n', encoding='utf-8')
 
-            # T2 POSITIVO: recuperado após parada real + HTTP 200
-            set_cfg(running='true', finished_at='2026-12-08T15:00:00Z', http_code='200')
-            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env)
-            self.assertEqual(rc, 0)
-            self.assertEqual(out, 'ITEAM_OK')
+                # T1 NEGATIVO: sem 404 em access.log
+                (obs_dir / 'access.log').write_text('127.0.0.1 - - "GET / HTTP/1.1" 200 615\n', encoding='utf-8')
+                rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # Restaura access.log com 404
+                (obs_dir / 'access.log').write_text(
+                    '127.0.0.1 - - "GET / HTTP/1.1" 200 615\n127.0.0.1 - - "GET /inexistente-iteam HTTP/1.1" 404 153\n',
+                    encoding='utf-8',
+                )
+
+                # T1 NEGATIVO: HTTP 500 na raiz
+                set_cfg(http_code='500')
+                rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # T1 NEGATIVO: stub_status sem Active connections
+                set_cfg(http_code='200', status_body='not-status')
+                rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # T1 POSITIVO: /proc/<pid>/cmdline tem nginx, 404 no log, HTTP 200 e stub_status ok
+                set_cfg()
+                rc, out, err = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, 'ITEAM_OK')
+
+                # T2 NEGATIVO: sem pid-antes.txt
+                rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # T2 NEGATIVO: pid-antes.txt igual ao nginx.pid atual (nunca foi parado/reiniciado)
+                (obs_dir / 'pid-antes.txt').write_text(f'{nginx_p1.pid}\n', encoding='utf-8')
+                (obs_dir / 'relatorio-incidente.txt').write_text(
+                    'Sintoma: conexao recusada\nCorrecao: nginx -c /tmp/iteam-obs/nginx.conf\n',
+                    encoding='utf-8',
+                )
+                rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # Para o primeiro processo e inicia um segundo processo nginx (novo PID)
+                nginx_p1.terminate()
+                nginx_p1.wait(timeout=5)
+                nginx_p2 = subprocess.Popen(['bash', '-c', 'exec -a nginx sleep 30'])
+                procs.append(nginx_p2)
+                (obs_dir / 'nginx.pid').write_text(f'{nginx_p2.pid}\n', encoding='utf-8')
+
+                # T2 NEGATIVO: relatório sem Sintoma/Correcao
+                (obs_dir / 'relatorio-incidente.txt').write_text('relatorio incompleto\n', encoding='utf-8')
+                rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # T2 NEGATIVO: HTTP indisponível (curl_rc=7)
+                (obs_dir / 'relatorio-incidente.txt').write_text(
+                    'Sintoma: conexao recusada\nHipotese: processo parado\nCorrecao: nginx -c /tmp/iteam-obs/nginx.conf\nResultado: HTTP 200\n',
+                    encoding='utf-8',
+                )
+                set_cfg(curl_rc=7)
+                rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+                # T2 POSITIVO: novo PID ativo com nginx em cmdline, relatório completo e HTTP 200
+                set_cfg()
+                rc, out, err = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, 'ITEAM_OK')
+
+                # T2 NEGATIVO: novo processo encerrado após relatório
+                nginx_p2.terminate()
+                nginx_p2.wait(timeout=5)
+                rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0)
+                self.assertNotEqual(out, 'ITEAM_OK')
+            finally:
+                for p in procs:
+                    if p.poll() is None:
+                        p.terminate()
+                        p.wait(timeout=5)
 
 
-class TestIteamKubernetesValidators(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.lab = load_lab('iteam-kubernetes')
-        cls.t1_cmd = cls.lab['tasks'][0]['validation'][0]['command']
-        cls.t2_cmd = cls.lab['tasks'][1]['validation'][0]['command']
-        cls.t3_cmd = cls.lab['tasks'][2]['validation'][0]['command']
-        cls.t4_cmd = cls.lab['tasks'][3]['validation'][0]['command']
-
-    def _make_shims(self, bin_dir: Path, cfg_file: Path):
-        write_executable(
-            bin_dir / 'kubectl',
-            f"""#!/usr/bin/env python3
-import json, sys
+def make_isolated_kubectl_shim(bin_dir: Path, cfg_file: Path):
+    write_executable(
+        bin_dir / 'kubectl',
+        f"""#!/usr/bin/env python3
+import base64, json, os, pathlib, sys
 cfg = json.loads(open({str(cfg_file)!r}).read())
 args = sys.argv[1:]
 if cfg['cluster_down']:
     sys.stderr.write('Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused\\n')
     sys.exit(1)
+
+if args[:6] == ['-n', 'lab-test-user', 'get', 'secret', 'iteam-k8s-lab-kubeconfig']:
+    print(base64.b64encode(b'apiVersion: v1\\nkind: Config\\ncurrent-context: kind-iteam-k8s-lab\\n').decode())
+    sys.exit(0)
+
+if cfg.get('require_kubeconfig', True):
+    kc = pathlib.Path(os.environ['HOME']) / '.kube' / 'config'
+    if not kc.exists():
+        sys.stderr.write('The connection to the server localhost:8080 was refused\\n')
+        sys.exit(1)
 
 if args == ['config', 'current-context']:
     print(cfg['context'])
@@ -508,9 +588,14 @@ if args == ['get', 'nodes', '-o', 'name']:
     sys.exit(0)
 
 if args[:2] == ['get', 'nodes']:
-    print(cfg['node_ip'])
+    joined = ' '.join(args)
+    if 'metadata.name' in joined:
+        print(cfg['node_name'])
+    else:
+        print(cfg['node_ip'])
     sys.exit(0)
 
+# iteam-kubernetes queries (-n iteam-k8s ...)
 if '-n' in args and 'iteam-k8s' in args:
     if not cfg['ns_exists']:
         sys.stderr.write('Error from server (NotFound): namespaces "iteam-k8s" not found\\n')
@@ -524,6 +609,8 @@ if '-n' in args and 'iteam-k8s' in args:
             print(cfg['image'])
         elif 'matchLabels.app' in joined:
             print(cfg['selector'])
+        elif 'girus-session' in joined:
+            print(cfg['session'])
         elif 'spec.replicas' in joined:
             print(cfg['spec_replicas'])
         elif 'status.readyReplicas' in joined:
@@ -548,10 +635,49 @@ if '-n' in args and 'iteam-k8s' in args:
             print(p)
         sys.exit(0)
 
+# kubernetes-fundamentos queries (-n k8s-demo ...)
+if '-n' in args and 'k8s-demo' in args:
+    joined = ' '.join(args)
+    if 'get pod nginx-pod' in joined:
+        if not cfg.get('kf_pod_exists'):
+            sys.stderr.write('Error from server (NotFound): pods "nginx-pod" not found\\n')
+            sys.exit(1)
+        if 'status.phase' in joined:
+            print(cfg['kf_pod_phase'])
+        elif 'Ready' in joined:
+            print(cfg['kf_pod_ready'])
+        elif 'girus-session' in joined:
+            print(cfg['session'])
+        sys.exit(0)
+    if 'get deployment nginx-deployment' in joined:
+        if not cfg.get('kf_deploy_exists'):
+            sys.stderr.write('Error from server (NotFound): deployments.apps "nginx-deployment" not found\\n')
+            sys.exit(1)
+        if 'spec.replicas' in joined:
+            print(cfg['kf_spec_replicas'])
+        elif 'status.readyReplicas' in joined:
+            print(cfg['kf_ready_replicas'])
+        elif 'girus-session' in joined:
+            print(cfg['session'])
+        sys.exit(0)
+
 sys.stderr.write(f'Unexpected kubectl args: {{args}}\\n')
 sys.exit(1)
 """,
-        )
+    )
+
+
+class TestIteamKubernetesValidators(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.lab = load_lab('iteam-kubernetes')
+        cls.t1_cmd = cls.lab['tasks'][0]['validation'][0]['command']
+        cls.t2_cmd = cls.lab['tasks'][1]['validation'][0]['command']
+        cls.t3_cmd = cls.lab['tasks'][2]['validation'][0]['command']
+        cls.t4_cmd = cls.lab['tasks'][3]['validation'][0]['command']
+
+    def _make_shims(self, bin_dir: Path, cfg_file: Path):
+        make_isolated_kubectl_shim(bin_dir, cfg_file)
         write_executable(
             bin_dir / 'curl',
             f"""#!/usr/bin/env python3
@@ -566,27 +692,36 @@ sys.exit(0)
         )
 
     def test_kubernetes_state_transitions(self):
+        host = current_hostname()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            fake_home = tmp_path / 'home'
+            fake_home.mkdir()
             k8s_dir = tmp_path / 'iteam-k8s'
             bin_dir = tmp_path / 'bin'
             bin_dir.mkdir()
             cfg_file = tmp_path / 'k8s_mock.json'
             self._make_shims(bin_dir, cfg_file)
-            env = {'PATH': f"{bin_dir}:{os.environ['PATH']}"}
+            env = {
+                'HOME': str(fake_home),
+                'PATH': f"{bin_dir}:{os.environ['PATH']}",
+            }
             repl = {'/tmp/iteam-k8s': str(k8s_dir)}
 
             def set_cfg(**kwargs):
                 base = {
                     'cluster_down': False,
-                    'context': 'kind-kind',
-                    'nodes': ['node/kind-control-plane'],
+                    'require_kubeconfig': True,
+                    'context': 'kind-iteam-k8s-lab',
+                    'nodes': ['node/iteam-k8s-lab-control-plane'],
+                    'node_name': 'iteam-k8s-lab-control-plane',
                     'girus_ns_exists': False,
                     'ns_exists': False,
                     'ns_missing_err': 'Error from server (NotFound): namespaces "iteam-k8s" not found',
                     'deploy_exists': False,
-                    'image': 'nginx:alpine',
+                    'image': 'nginx:1.27.4-alpine',
                     'selector': 'nginx-app',
+                    'session': host,
                     'spec_replicas': '2',
                     'ready_replicas': '2',
                     'svc_exists': False,
@@ -602,11 +737,18 @@ sys.exit(0)
                 base.update(kwargs)
                 cfg_file.write_text(json.dumps(base), encoding='utf-8')
 
-            # T4 NEGATIVO (estado inicial limpo, antes da prática existir!): NÃO pode dar falso positivo!
-            set_cfg(ns_exists=False)
-            rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
-            self.assertNotEqual(rc, 0)
-            self.assertNotEqual(out, 'ITEAM_OK')
+            # Estado inicial limpo (SEM ~/.kube/config): T1, T2, T3, T4 DEVEM falhar!
+            set_cfg()
+            for idx, cmd in enumerate((self.t1_cmd, self.t2_cmd, self.t3_cmd, self.t4_cmd), 1):
+                rc, out, _ = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0, msg=f'iteam-kubernetes T{idx} passou sem ~/.kube/config')
+                self.assertNotEqual(out, 'ITEAM_OK')
+
+            # Carrega ~/.kube/config simulado e prepara diretório
+            (fake_home / '.kube').mkdir()
+            (fake_home / '.kube' / 'config').write_text('current-context: kind-iteam-k8s-lab\n', encoding='utf-8')
+            k8s_dir.mkdir()
+            (k8s_dir / 'replicas-inicial.txt').write_text('2\n', encoding='utf-8')
 
             # T1 NEGATIVO: namespace inexistente
             rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
@@ -614,21 +756,41 @@ sys.exit(0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
             # T1 NEGATIVO: contexto externo (não kind-*) deve ser rejeitado
-            k8s_dir.mkdir()
-            (k8s_dir / 'replicas-inicial.txt').write_text('2\n', encoding='utf-8')
-            set_cfg(context='prod-eks', ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
+            set_cfg(context='prod-eks', ns_exists=True, deploy_exists=True)
             rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T1 NEGATIVO: cluster Girus do host (com namespace girus) deve ser rejeitado
-            set_cfg(context='kind-girus', girus_ns_exists=True, ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
+            # T1 NEGATIVO: cluster Girus do host (kind-girus / girus-control-plane / ns girus) deve ser rejeitado
+            set_cfg(context='kind-girus', ns_exists=True, deploy_exists=True)
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            set_cfg(nodes=['node/girus-control-plane'], ns_exists=True, deploy_exists=True)
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            set_cfg(girus_ns_exists=True, ns_exists=True, deploy_exists=True)
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T1 NEGATIVO: recurso residual de outra sessão (girus-session != $(hostname)) deve ser rejeitado
+            set_cfg(session='other-pod-session', ns_exists=True, deploy_exists=True)
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T1 NEGATIVO: imagem mutável (nginx:alpine em vez de nginx:1.27.4-alpine)
+            set_cfg(image='nginx:alpine', ns_exists=True, deploy_exists=True)
             rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
             # T1 NEGATIVO: cluster multi-nó (não single-node interno) deve ser rejeitado
-            set_cfg(nodes=['node/kind-control-plane', 'node/kind-worker'], ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
+            set_cfg(nodes=['node/iteam-k8s-lab-control-plane', 'node/iteam-k8s-lab-worker'], ns_exists=True, deploy_exists=True)
             rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
@@ -639,13 +801,19 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T1 POSITIVO: 2/2 Ready
+            # T1 POSITIVO: cluster isolado kind-iteam-k8s-lab, imagem fixada, girus-session=$(hostname), 2/2 Ready
             set_cfg(ns_exists=True, deploy_exists=True, spec_replicas='2', ready_replicas='2')
-            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
-            self.assertEqual(rc, 0)
+            rc, out, err = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
 
             # T2 NEGATIVO: Service inexistente
+            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T2 NEGATIVO: recurso de outra sessão
+            set_cfg(ns_exists=True, deploy_exists=True, svc_exists=True, session='other-pod-session')
             rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
@@ -656,10 +824,10 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T2 POSITIVO: Service + endpoints + HTTP 200 Nginx
+            # T2 POSITIVO: Service + endpoints + HTTP 200 Nginx + girus-session atual
             set_cfg(ns_exists=True, deploy_exists=True, svc_exists=True, curl_rc=0)
-            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
-            self.assertEqual(rc, 0)
+            rc, out, err = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
 
             # T3 — Transição de scaling (2 -> 4) e self-healing
@@ -673,7 +841,7 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T3 NEGATIVO: Pod deletado mas ReplicaSet ainda só tem 3 Pods (não se recuperou)
+            # T3 NEGATIVO: Pod deletado mas ReplicaSet ainda só tem 3 Pods
             set_cfg(ns_exists=True, deploy_exists=True, spec_replicas='4', ready_replicas='3', running_pods=pods_before[1:])
             rc, out, _ = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
@@ -694,10 +862,17 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            # T3 POSITIVO: 2 -> 4 + exclusão de nginx-app-p1 + novo Pod nginx-app-new5 (4/4 Ready)
+            # T3 NEGATIVO: cross-session stale resource
             (k8s_dir / 'pod-removido.txt').write_text('nginx-app-p1\n', encoding='utf-8')
+            set_cfg(ns_exists=True, deploy_exists=True, spec_replicas='4', ready_replicas='4', running_pods=pods_healed, session='other-pod')
             rc, out, _ = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
-            self.assertEqual(rc, 0)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            # T3 POSITIVO: 2 -> 4 + exclusão de nginx-app-p1 + novo Pod nginx-app-new5 (4/4 Ready) + girus-session atual
+            set_cfg(ns_exists=True, deploy_exists=True, spec_replicas='4', ready_replicas='4', running_pods=pods_healed)
+            rc, out, err = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
 
             # T4 NEGATIVO: namespace ainda existe
@@ -723,16 +898,173 @@ sys.exit(0)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
-            set_cfg(context='kind-girus', girus_ns_exists=True, ns_exists=False)
+            set_cfg(context='kind-girus', ns_exists=False)
+            rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ITEAM_OK')
+
+            set_cfg(girus_ns_exists=True, ns_exists=False)
             rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ITEAM_OK')
 
             # T4 POSITIVO: cluster interno confirmado, prática prévia registrada e namespace removido (NotFound)
             set_cfg(ns_exists=False)
-            rc, out, _ = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
-            self.assertEqual(rc, 0)
+            rc, out, err = run_validator(self.t4_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
+
+
+class TestKubernetesFundamentosValidators(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.lab = load_lab('kubernetes-fundamentos')
+        cls.t1_cmd = cls.lab['tasks'][0]['validation'][0]['command']
+        cls.t2_cmd = cls.lab['tasks'][1]['validation'][0]['command']
+        cls.t3_cmd = cls.lab['tasks'][2]['validation'][0]['command']
+
+    def test_kubernetes_fundamentos_positive_and_negative(self):
+        host = current_hostname()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_home = tmp_path / 'home'
+            fake_home.mkdir()
+            kf_dir = tmp_path / 'k8s-fundamentos'
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            cfg_file = tmp_path / 'kf_mock.json'
+            make_isolated_kubectl_shim(bin_dir, cfg_file)
+            env = {
+                'HOME': str(fake_home),
+                'PATH': f"{bin_dir}:{os.environ['PATH']}",
+            }
+            repl = {'/tmp/k8s-fundamentos': str(kf_dir)}
+
+            def set_cfg(**kwargs):
+                base = {
+                    'cluster_down': False,
+                    'require_kubeconfig': True,
+                    'context': 'kind-iteam-k8s-lab',
+                    'nodes': ['node/iteam-k8s-lab-control-plane'],
+                    'node_name': 'iteam-k8s-lab-control-plane',
+                    'node_ip': '172.18.0.2',
+                    'girus_ns_exists': False,
+                    'ns_exists': False,
+                    'ns_missing_err': 'Error from server (NotFound): namespaces "iteam-k8s" not found',
+                    'session': host,
+                    'kf_pod_exists': False,
+                    'kf_pod_phase': 'Running',
+                    'kf_pod_ready': 'True',
+                    'kf_deploy_exists': False,
+                    'kf_spec_replicas': '5',
+                    'kf_ready_replicas': '5',
+                }
+                base.update(kwargs)
+                cfg_file.write_text(json.dumps(base), encoding='utf-8')
+
+            # Estado inicial limpo (sem ~/.kube/config nem arquivos): T1, T2, T3 DEVEM falhar
+            set_cfg()
+            for idx, cmd in enumerate((self.t1_cmd, self.t2_cmd, self.t3_cmd), 1):
+                rc, out, _ = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(rc, 0, msg=f'kubernetes-fundamentos T{idx} passou em estado limpo')
+                self.assertNotEqual(out, 'ok')
+
+            # Configura ~/.kube/config
+            (fake_home / '.kube').mkdir()
+            (fake_home / '.kube' / 'config').write_text('current-context: kind-iteam-k8s-lab\n', encoding='utf-8')
+            kf_dir.mkdir()
+
+            # T1 NEGATIVO: node.txt ausente
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T1 NEGATIVO: node.txt com nome errado
+            (kf_dir / 'node.txt').write_text('outro-no\n', encoding='utf-8')
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T1 NEGATIVO: cluster Girus do host (kind-girus / girus-control-plane / ns girus) rejeitado
+            (kf_dir / 'node.txt').write_text('iteam-k8s-lab-control-plane\n', encoding='utf-8')
+            set_cfg(context='kind-girus')
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            set_cfg(nodes=['node/girus-control-plane'], node_name='girus-control-plane')
+            (kf_dir / 'node.txt').write_text('girus-control-plane\n', encoding='utf-8')
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            (kf_dir / 'node.txt').write_text('iteam-k8s-lab-control-plane\n', encoding='utf-8')
+            set_cfg(girus_ns_exists=True)
+            rc, out, _ = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T1 POSITIVO
+            set_cfg()
+            rc, out, err = run_validator(self.t1_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ok')
+
+            # T2 NEGATIVO: sem pod.yaml
+            set_cfg(kf_pod_exists=True)
+            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T2 NEGATIVO: Pod não está Ready
+            (kf_dir / 'pod.yaml').write_text('kind: Pod\n', encoding='utf-8')
+            set_cfg(kf_pod_exists=True, kf_pod_phase='Pending', kf_pod_ready='False')
+            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T2 NEGATIVO: cross-session stale resource (girus-session != $(hostname))
+            set_cfg(kf_pod_exists=True, session='other-pod')
+            rc, out, _ = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T2 POSITIVO: cluster isolado + Pod Running/Ready + girus-session atual
+            set_cfg(kf_pod_exists=True)
+            rc, out, err = run_validator(self.t2_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ok')
+
+            # T3 NEGATIVO: sem deployment.yaml
+            set_cfg(kf_deploy_exists=True)
+            rc, out, _ = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T3 NEGATIVO: apenas 3 réplicas em vez de 5
+            (kf_dir / 'deployment.yaml').write_text('kind: Deployment\n', encoding='utf-8')
+            set_cfg(kf_deploy_exists=True, kf_spec_replicas='3', kf_ready_replicas='3')
+            rc, out, _ = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T3 NEGATIVO: cross-session stale resource
+            set_cfg(kf_deploy_exists=True, session='other-pod')
+            rc, out, _ = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T3 NEGATIVO: cluster Girus do host rejeitado
+            set_cfg(kf_deploy_exists=True, context='kind-girus')
+            rc, out, _ = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            # T3 POSITIVO: cluster isolado + 5/5 réplicas + girus-session atual
+            set_cfg(kf_deploy_exists=True)
+            rc, out, err = run_validator(self.t3_cmd, cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, 'ok')
 
 
 class TestPatchedLinuxLab(unittest.TestCase):
@@ -742,18 +1074,184 @@ class TestPatchedLinuxLab(unittest.TestCase):
         self.assertEqual(len(lab['tasks']), 4)
 
         t1_dir_cmd = lab['tasks'][0]['validation'][0]['command']
+        t3_checks = [v['command'] for v in lab['tasks'][2]['validation']]
+        t4_perm_file_cmd = lab['tasks'][3]['validation'][0]['command']
+        t4_perm_dir_cmd = lab['tasks'][3]['validation'][1]['command']
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            # NEGATIVO antes de criar lab-practice
+            # T1 NEGATIVO antes de criar lab-practice -> POSITIVO após criar
             rc, out, _ = run_validator(t1_dir_cmd, cwd=tmp_path)
             self.assertNotEqual(rc, 0)
             self.assertNotEqual(out, 'ok')
 
-            # POSITIVO após criar lab-practice
             (tmp_path / 'lab-practice').mkdir()
             rc, out, _ = run_validator(t1_dir_cmd, cwd=tmp_path)
             self.assertEqual(rc, 0)
             self.assertEqual(out, 'ok')
+
+            # T3 NEGATIVO em estado inicial limpo (regressão do achado BLACK_BOX_AUDIT!)
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            sleep_flag = tmp_path / 'sleep_active'
+            write_executable(
+                bin_dir / 'ps',
+                f"""#!/usr/bin/env python3
+import os
+print('USER PID %CPU %MEM COMMAND')
+if os.path.exists({str(sleep_flag)!r}):
+    print('root 999 0.0 0.0 sleep 300')
+""",
+            )
+            t3_env = {'PATH': f"{bin_dir}:{os.environ['PATH']}"}
+
+            t3_initial_results = [run_validator(c, cwd=tmp_path, env=t3_env)[1] for c in t3_checks]
+            self.assertTrue(
+                any(out != 'ok' for out in t3_initial_results),
+                msg='T3 não pode aprovar estado inicial limpo sem evidência de processos',
+            )
+
+            # T3 NEGATIVO quando processo sleep ainda está ativo
+            (tmp_path / 'lab-practice' / 'sleep-pid.txt').write_text('999\n', encoding='utf-8')
+            (tmp_path / 'lab-practice' / 'processos-nice.txt').write_text('  PID  NI COMMAND\n 1000  10 sleep\n', encoding='utf-8')
+            sleep_flag.write_text('1', encoding='utf-8')
+            rc_s, out_s, _ = run_validator(t3_checks[2], cwd=tmp_path, env=t3_env)
+            self.assertNotEqual(rc_s, 0)
+            self.assertNotEqual(out_s, 'ok')
+
+            # T3 POSITIVO quando evidências existem e nenhum sleep está ativo
+            sleep_flag.unlink()
+            for idx, c in enumerate(t3_checks, 1):
+                rc, out, err = run_validator(c, cwd=tmp_path, env=t3_env)
+                self.assertEqual(rc, 0, msg=f'T3 check {idx} falhou: {err}')
+                self.assertEqual(out, 'ok')
+
+            # T4 NEGATIVO com permissões erradas (600 / 700) -> POSITIVO com 644 / 750
+            perm_file = tmp_path / 'lab-practice' / 'perm_test.txt'
+            perm_file.write_text('teste\n', encoding='utf-8')
+            perm_file.chmod(0o600)
+            rc, out, _ = run_validator(t4_perm_file_cmd, cwd=tmp_path)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            perm_file.chmod(0o644)
+            rc, out, _ = run_validator(t4_perm_file_cmd, cwd=tmp_path)
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, 'ok')
+
+            perm_dir = tmp_path / 'lab-practice' / 'test_dir'
+            perm_dir.mkdir()
+            perm_dir.chmod(0o700)
+            rc, out, _ = run_validator(t4_perm_dir_cmd, cwd=tmp_path)
+            self.assertNotEqual(rc, 0)
+            self.assertNotEqual(out, 'ok')
+
+            perm_dir.chmod(0o750)
+            rc, out, _ = run_validator(t4_perm_dir_cmd, cwd=tmp_path)
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, 'ok')
+
+
+class TestDockerLabsValidatorsNegativeInitialState(unittest.TestCase):
+    """Prova zero falsos positivos em estado inicial limpo em TODAS as tarefas dos 4 labs Docker."""
+
+    def test_all_four_docker_labs_reject_clean_initial_state(self):
+        host = current_hostname()
+        docker_labs = [
+            'docker-fundamentos',
+            'docker-fundamentos-redes',
+            'docker-volumes',
+            'docker-compose',
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_home = tmp_path / 'home'
+            fake_home.mkdir()
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+
+            write_executable(
+                bin_dir / 'docker',
+                f"""#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if args[:1] == ['info']:
+    sys.exit(0)
+if args[:2] == ['network', 'inspect']:
+    net = args[-1]
+    if net in ('bridge', 'host', 'none'):
+        if '-f' in args:
+            print(net)
+        else:
+            print('{{"Driver": "' + net + '"}}')
+        sys.exit(0)
+    sys.stderr.write(f'Error: No such network: {{net}}\\n')
+    sys.exit(1)
+if args[:2] in (['network', 'create'], ['network', 'rm']):
+    sys.exit(0)
+if args[:1] == ['ps']:
+    sys.exit(0)
+if args[:2] == ['compose', 'ps']:
+    sys.exit(0)
+if args[:2] == ['compose', 'config']:
+    sys.stderr.write('no configuration file provided: not found\\n')
+    sys.exit(1)
+if args[:1] == ['run'] and '--network' in args and 'host' in args:
+    if 'hostname' in args:
+        print({host!r})
+        sys.exit(0)
+    if 'ip' in args and 'addr' in args:
+        print('3: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP>')
+        sys.exit(0)
+if args[:1] == ['inspect'] or args[:2] == ['image', 'inspect'] or args[:2] == ['volume', 'inspect']:
+    sys.stderr.write('Error: No such object\\n')
+    sys.exit(1)
+sys.exit(1)
+""",
+            )
+            write_executable(
+                bin_dir / 'ifconfig',
+                """#!/usr/bin/env python3
+print('docker0: flags=4099<UP,BROADCAST,MULTICAST>  mtu 1500')
+print('        inet 172.17.0.1  netmask 255.255.0.0  broadcast 172.17.255.255')
+""",
+            )
+            write_executable(
+                bin_dir / 'curl',
+                """#!/usr/bin/env python3
+import sys
+sys.stderr.write('curl: (7) Failed to connect to localhost port 8080\\n')
+sys.exit(7)
+""",
+            )
+
+            env = {
+                'HOME': str(fake_home),
+                'PATH': f"{bin_dir}:{os.environ['PATH']}",
+            }
+            repl = {
+                '/tmp/docker-fundamentos': str(tmp_path / 'docker-fundamentos'),
+                '/tmp/docker-redes': str(tmp_path / 'docker-redes'),
+                '/tmp/docker-volumes': str(tmp_path / 'docker-volumes'),
+                '/tmp/docker-compose-evidencia.txt': str(tmp_path / 'docker-compose-evidencia.txt'),
+            }
+
+            for lab_name in docker_labs:
+                lab = load_lab(lab_name)
+                self.assertTrue(lab['privileged'], msg=f'{lab_name} deve manter privileged: true')
+                for t_idx, task in enumerate(lab['tasks'], 1):
+                    for v_idx, val in enumerate(task['validation'], 1):
+                        rc, out, _ = run_validator(
+                            val['command'],
+                            cwd=fake_home,
+                            env=env,
+                            replacements=repl,
+                        )
+                        self.assertNotEqual(
+                            out,
+                            val['expectedOutput'],
+                            msg=f'Falso positivo em estado inicial limpo: {lab_name} T{t_idx} V{v_idx} (rc={rc})',
+                        )
 
 
 def extract_girus_copyable_commands(task: dict) -> list[str]:
@@ -769,20 +1267,14 @@ def extract_girus_copyable_commands(task: dict) -> list[str]:
 class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
     """Testa contrato real de renderização do frontend Girus e execução literal dos comandos apresentados."""
 
-    def test_girus_render_step_contract_all_six_labs(self):
-        all_labs = [
-            'iteam-git',
-            'linux-comandos-basicos',
-            'iteam-ci-local',
-            'iteam-terraform-local',
-            'iteam-kubernetes',
-            'iteam-observabilidade',
-        ]
+    def test_girus_render_step_contract_all_eleven_labs(self):
         plain_forbidden = re.compile(r'(`|\*\*|__|</?[a-zA-Z][^>]*>)')
-        for lab_name in all_labs:
+        for lab_name in ALL_ELEVEN_LABS:
             lab = load_lab(lab_name)
+            self.assertIsNone(plain_forbidden.search(lab.get('title', '')), f'{lab_name}.title')
             self.assertIsNone(plain_forbidden.search(lab.get('description', '')), f'{lab_name}.description')
             for t_idx, task in enumerate(lab['tasks'], 1):
+                self.assertIsNone(plain_forbidden.search(task.get('name', '')), f'{lab_name} T{t_idx}.name')
                 self.assertIsNone(plain_forbidden.search(task.get('description', '')), f'{lab_name} T{t_idx}.description')
                 for tip in task.get('tips') or []:
                     self.assertIsNone(plain_forbidden.search(tip.get('title', '')), f'{lab_name} T{t_idx} tip.title')
@@ -795,10 +1287,16 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
                             msg=f'Step truncável na UI do Girus em {lab_name} T{t_idx} S{s_idx}: {step!r}',
                         )
                         cmd = step.strip()[1:-1]
+                        self.assertNotIn('\n', cmd, msg=f'Comando multilinha em {lab_name} T{t_idx} S{s_idx}')
                         cmds.append(cmd)
                         syn = subprocess.run(['bash', '-n', '-c', cmd], capture_output=True, text=True)
                         self.assertEqual(syn.returncode, 0, msg=f'bash -n falhou em {lab_name} T{t_idx} S{s_idx}: {syn.stderr}')
                 self.assertGreater(len(cmds), 0, msg=f'{lab_name} T{t_idx} sem comandos copiáveis')
+                for v_idx, check in enumerate(task['validation'], 1):
+                    self.assertNotIn('expectedExpression', check, msg=f'{lab_name} T{t_idx} V{v_idx} usa expectedExpression')
+                    self.assertNotIn('`', str(check.get('expectedOutput', '')), msg=f'{lab_name} T{t_idx} V{v_idx} tem crase em expectedOutput')
+                    vsyn = subprocess.run(['sh', '-n', '-c', str(check['command'])], capture_output=True, text=True)
+                    self.assertEqual(vsyn.returncode, 0, msg=f'sh -n falhou em {lab_name} T{t_idx} V{v_idx}: {vsyn.stderr}')
 
     def test_walkthrough_iteam_git_clean_state_real(self):
         lab = load_lab('iteam-git')
@@ -883,7 +1381,7 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
             env = os.environ.copy()
             env['HOME'] = str(fake_home)
 
-            # Tarefas 1, 2 e 4: execução 100% real em HOME isolado
+            # Tarefas 1, 2 e 4: execução 100% real em HOME isolado (T4 testa permissões exatas 644/750)
             for t_idx in (0, 1, 3):
                 task = lab['tasks'][t_idx]
                 for v in task['validation']:
@@ -897,10 +1395,11 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
                     self.assertEqual(rc, 0, msg=f'Linux T{t_idx + 1} validador falhou: {err}')
                     self.assertEqual(out, v['expectedOutput'])
 
-            # Tarefa 3: isolada com shims sleep/ps/pkill para nunca interferir em processos do host
+            # Tarefa 3: isolada com shims sleep/nice/ps/pkill para nunca interferir em processos do host
             bin_dir = fake_home / 'bin'
             bin_dir.mkdir()
             state_file = fake_home / 'sleep_active'
+            nice_file = fake_home / 'nice_active'
             write_executable(
                 bin_dir / 'sleep',
                 f"""#!/usr/bin/env python3
@@ -910,12 +1409,38 @@ if len(sys.argv) > 1 and int(float(sys.argv[1])) >= 60:
 """,
             )
             write_executable(
+                bin_dir / 'nice',
+                f"""#!/usr/bin/env python3
+import subprocess, sys
+args = sys.argv[1:]
+if len(args) >= 2 and args[0] == '-n':
+    val = args[1]
+    cmd = args[2:]
+else:
+    val = '10'
+    cmd = args
+open({str(nice_file)!r}, 'w').write(val)
+sys.exit(subprocess.call(cmd))
+""",
+            )
+            write_executable(
                 bin_dir / 'ps',
                 f"""#!/usr/bin/env python3
-import os
-print('USER PID %CPU %MEM COMMAND')
-if os.path.exists({str(state_file)!r}):
-    print('root 999 0.0 0.0 sleep 300')
+import os, sys
+args = sys.argv[1:]
+if '-o' in args:
+    fmt = args[args.index('-o') + 1]
+    if 'ni' in fmt:
+        print('  PID  NI COMMAND')
+        ni = open({str(nice_file)!r}).read().strip() if os.path.exists({str(nice_file)!r}) else '0'
+        print(f' 1000  {{ni}} sleep')
+    else:
+        print('  PID COMMAND         COMMAND')
+        print('  999 sleep           sleep 300')
+else:
+    print('USER PID %CPU %MEM COMMAND')
+    if os.path.exists({str(state_file)!r}):
+        print('root 999 0.0 0.0 sleep 300')
 """,
             )
             write_executable(
@@ -928,19 +1453,29 @@ if os.path.exists({str(state_file)!r}):
             )
             t3_env = env.copy()
             t3_env['PATH'] = f"{bin_dir}:{env['PATH']}"
-            t3_cmds = extract_girus_copyable_commands(lab['tasks'][2])
-            t3_val = lab['tasks'][2]['validation'][0]['command']
-            # Executa até antes do pkill -> processo sleep ativo DEVE falhar no validador
+            t3_task = lab['tasks'][2]
+            t3_cmds = extract_girus_copyable_commands(t3_task)
+            t3_vals = t3_task['validation']
+
+            # T3 NEGATIVO em estado limpo (regressão BLACK_BOX_AUDIT: não pode passar sem sleep-pid.txt/processos-nice.txt)
+            clean_outs = [run_validator(v['command'], cwd=fake_home, env=t3_env)[1] for v in t3_vals]
+            self.assertTrue(any(o != 'ok' for o in clean_outs), msg='T3 não pode passar antes da execução')
+
+            # Executa até antes do pkill -> processo sleep ativo DEVE falhar no validador[2]
             for cmd in t3_cmds[:-1]:
-                run_validator(cmd, cwd=fake_home, env=t3_env)
-            _, out_mid, _ = run_validator(t3_val, cwd=fake_home, env=t3_env)
+                rc_s, _, err_s = run_validator(cmd, cwd=fake_home, env=t3_env)
+                self.assertEqual(rc_s, 0, msg=f'Linux T3 comando falhou ({cmd}): {err_s}')
+            rc_mid, out_mid, _ = run_validator(t3_vals[2]['command'], cwd=fake_home, env=t3_env)
+            self.assertNotEqual(rc_mid, 0)
             self.assertNotEqual(out_mid, 'ok')
-            # Executa último comando (pkill sleep || true) -> validador DEVE aprovar
+
+            # Executa último comando (pkill -x sleep ...) -> TODOS os validadores da T3 DEVEM aprovar
             rc_last, _, err_last = run_validator(t3_cmds[-1], cwd=fake_home, env=t3_env)
             self.assertEqual(rc_last, 0, msg=err_last)
-            rc, out, _ = run_validator(t3_val, cwd=fake_home, env=t3_env)
-            self.assertEqual(rc, 0)
-            self.assertEqual(out, 'ok')
+            for idx, v in enumerate(t3_vals, 1):
+                rc, out, err = run_validator(v['command'], cwd=fake_home, env=t3_env)
+                self.assertEqual(rc, 0, msg=f'Linux T3 validador {idx} falhou: {err}')
+                self.assertEqual(out, v['expectedOutput'])
 
     def test_walkthrough_terraform_kubernetes_observabilidade_simulated(self):
         # 1. iteam-terraform-local (shim stateful completo)
@@ -1010,33 +1545,44 @@ sys.exit(1)
                 self.assertEqual(rc, 0, msg=err)
                 self.assertEqual(out, 'ITEAM_OK')
 
-        # 2. iteam-kubernetes (shim stateful completo cobrindo T1..T4)
+        # 2. iteam-kubernetes (shim stateful completo cobrindo T1..T4 + kubeconfig secret + girus-session)
         k8s_lab = load_lab('iteam-kubernetes')
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            fake_home = tmp_path / 'home'
+            fake_home.mkdir()
             k8s_dir = tmp_path / 'iteam-k8s'
             bin_dir = tmp_path / 'bin'
             bin_dir.mkdir()
             k8s_state = tmp_path / 'k8s.json'
             k8s_state.write_text(
-                json.dumps({'ns': False, 'replicas': 0, 'svc': False, 'pods': []}),
+                json.dumps({'ns': False, 'replicas': 0, 'image': '', 'session': '', 'svc': False, 'pods': []}),
                 encoding='utf-8',
             )
             write_executable(
                 bin_dir / 'kubectl',
                 f"""#!/usr/bin/env python3
-import json, pathlib, sys
+import base64, json, os, pathlib, sys
 sp = pathlib.Path({str(k8s_state)!r})
 st = json.loads(sp.read_text())
 args = sys.argv[1:]
+
+if args[:6] == ['-n', 'lab-test-user', 'get', 'secret', 'iteam-k8s-lab-kubeconfig']:
+    print(base64.b64encode(b'apiVersion: v1\\nkind: Config\\ncurrent-context: kind-iteam-k8s-lab\\n').decode())
+    sys.exit(0)
+
+if not (pathlib.Path(os.environ['HOME']) / '.kube' / 'config').exists():
+    sys.stderr.write('The connection to the server localhost:8080 was refused\\n')
+    sys.exit(1)
+
 if args[:2] == ['config', 'current-context']:
-    print('kind-girus-lab')
+    print('kind-iteam-k8s-lab')
     sys.exit(0)
 if args[:2] == ['get', 'nodes']:
     if any('InternalIP' in a for a in args):
         print('172.18.0.2')
     else:
-        print('node/girus-lab-control-plane')
+        print('node/iteam-k8s-lab-control-plane')
     sys.exit(0)
 if args == ['get', 'namespaces']:
     print('default')
@@ -1055,6 +1601,8 @@ if args[:3] == ['create', 'namespace', 'iteam-k8s']:
 if args[:3] == ['delete', 'namespace', 'iteam-k8s']:
     st['ns'] = False
     st['replicas'] = 0
+    st['image'] = ''
+    st['session'] = ''
     st['svc'] = False
     st['pods'] = []
     sp.write_text(json.dumps(st))
@@ -1062,8 +1610,15 @@ if args[:3] == ['delete', 'namespace', 'iteam-k8s']:
 if args[:2] == ['-n', 'iteam-k8s']:
     rest = args[2:]
     if rest[:2] == ['create', 'deployment']:
+        img_arg = next((a.split('=', 1)[1] for a in rest if a.startswith('--image=')), '')
+        st['image'] = img_arg
         st['replicas'] = 2
         st['pods'] = ['nginx-app-a1', 'nginx-app-a2']
+        sp.write_text(json.dumps(st))
+        sys.exit(0)
+    if rest[:2] == ['label', 'deployment']:
+        sess_arg = next((a.split('=', 1)[1] for a in rest if a.startswith('girus-session=')), '')
+        st['session'] = sess_arg
         sp.write_text(json.dumps(st))
         sys.exit(0)
     if rest[:2] == ['rollout', 'status']:
@@ -1088,9 +1643,11 @@ if args[:2] == ['-n', 'iteam-k8s']:
             sys.exit(1)
         joined = ' '.join(rest)
         if 'containers[0].image' in joined:
-            print('nginx:alpine')
+            print(st['image'])
         elif 'matchLabels.app' in joined:
             print('nginx-app')
+        elif 'girus-session' in joined:
+            print(st['session'])
         elif 'spec.replicas' in joined or 'readyReplicas' in joined:
             print(st['replicas'])
         sys.exit(0)
@@ -1132,6 +1689,7 @@ sys.exit(0)
 """,
             )
             env = os.environ.copy()
+            env['HOME'] = str(fake_home)
             env['PATH'] = f"{bin_dir}:{env['PATH']}"
             repl = {'/tmp/iteam-k8s': str(k8s_dir)}
             for idx, task in enumerate(k8s_lab['tasks'], 1):
@@ -1145,61 +1703,186 @@ sys.exit(0)
                 self.assertEqual(rc, 0, msg=err)
                 self.assertEqual(out, 'ITEAM_OK')
 
-        # 3. iteam-observabilidade (shim stateful completo cobrindo T1..T2)
-        obs_lab = load_lab('iteam-observabilidade')
+        # 3. kubernetes-fundamentos (shim stateful completo cobrindo T1..T3)
+        kf_lab = load_lab('kubernetes-fundamentos')
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            fake_home = tmp_path / 'home'
+            fake_home.mkdir()
+            kf_dir = tmp_path / 'k8s-fundamentos'
             bin_dir = tmp_path / 'bin'
             bin_dir.mkdir()
-            obs_state = tmp_path / 'obs.json'
-            obs_state.write_text(
-                json.dumps({'exists': False, 'running': False, 'finished': '0001-01-01T00:00:00Z', 'logs': []}),
+            kf_state = tmp_path / 'kf.json'
+            kf_state.write_text(
+                json.dumps({'ns': False, 'pod_session': '', 'pod_ready': False, 'deploy_session': '', 'deploy_replicas': 0}),
                 encoding='utf-8',
             )
             write_executable(
-                bin_dir / 'docker',
+                bin_dir / 'kubectl',
                 f"""#!/usr/bin/env python3
-import json, pathlib, sys
+import base64, json, os, pathlib, sys, yaml
+sp = pathlib.Path({str(kf_state)!r})
+st = json.loads(sp.read_text())
+args = sys.argv[1:]
+
+if args[:6] == ['-n', 'lab-test-user', 'get', 'secret', 'iteam-k8s-lab-kubeconfig']:
+    print(base64.b64encode(b'apiVersion: v1\\nkind: Config\\ncurrent-context: kind-iteam-k8s-lab\\n').decode())
+    sys.exit(0)
+
+if not (pathlib.Path(os.environ['HOME']) / '.kube' / 'config').exists():
+    sys.stderr.write('The connection to the server localhost:8080 was refused\\n')
+    sys.exit(1)
+
+if args[:2] == ['config', 'current-context']:
+    print('kind-iteam-k8s-lab')
+    sys.exit(0)
+if args[:1] == ['version']:
+    print('Client Version: v1.31.0\\nServer Version: v1.31.0')
+    sys.exit(0)
+if args[:2] == ['get', 'nodes']:
+    joined = ' '.join(args)
+    if 'metadata.name' in joined:
+        print('iteam-k8s-lab-control-plane')
+    elif '-o name' in joined:
+        print('node/iteam-k8s-lab-control-plane')
+    else:
+        print('iteam-k8s-lab-control-plane   Ready   control-plane   10m   v1.31.0')
+    sys.exit(0)
+if args[:2] == ['describe', 'node']:
+    print('Name: iteam-k8s-lab-control-plane')
+    sys.exit(0)
+if args == ['get', 'namespaces']:
+    print('default\\nkube-system')
+    sys.exit(0)
+if args[:2] == ['get', 'namespace']:
+    ns = args[2]
+    if ns == 'k8s-demo' and st['ns']:
+        print('k8s-demo Active')
+        sys.exit(0)
+    sys.stderr.write(f'Error from server (NotFound): namespaces "{{ns}}" not found\\n')
+    sys.exit(1)
+if args[:3] == ['delete', 'namespace', 'k8s-demo']:
+    st['ns'] = False
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:3] == ['create', 'namespace', 'k8s-demo']:
+    st['ns'] = True
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:2] == ['apply', '-f']:
+    manifest = yaml.safe_load(pathlib.Path(args[2]).read_text())
+    kind = manifest.get('kind')
+    sess = manifest.get('metadata', {{}}).get('labels', {{}}).get('girus-session', '')
+    if kind == 'Pod':
+        st['pod_ready'] = True
+        st['pod_session'] = sess
+    elif kind == 'Deployment':
+        st['deploy_replicas'] = int(manifest.get('spec', {{}}).get('replicas', 0))
+        st['deploy_session'] = sess
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:1] == ['wait']:
+    sys.exit(0 if st['pod_ready'] else 1)
+if args[:1] == ['logs'] or args[:1] == ['exec'] or args[:2] == ['describe', 'pod']:
+    print('Welcome to nginx!')
+    sys.exit(0)
+if args[:2] == ['rollout', 'status'] or args[:2] == ['rollout', 'history']:
+    print('deployment "nginx-deployment" successfully rolled out')
+    sys.exit(0)
+if args[:2] == ['scale', 'deployment']:
+    rep = next((int(a.split('=')[1]) for a in args if a.startswith('--replicas=')), 0)
+    st['deploy_replicas'] = rep
+    sp.write_text(json.dumps(st))
+    sys.exit(0)
+if args[:2] == ['get', 'pods']:
+    print('coredns-1 1/1 Running')
+    sys.exit(0)
+if args[:2] == ['get', 'deployments,pods']:
+    print('deployment.apps/nginx-deployment 3/3')
+    sys.exit(0)
+if args[:3] == ['get', 'pod', 'nginx-pod']:
+    if not st['pod_ready']:
+        sys.exit(1)
+    joined = ' '.join(args)
+    if 'status.phase' in joined:
+        print('Running')
+    elif 'Ready' in joined:
+        print('True')
+    elif 'girus-session' in joined:
+        print(st['pod_session'])
+    sys.exit(0)
+if args[:3] == ['get', 'deployment', 'nginx-deployment']:
+    if not st['deploy_replicas']:
+        sys.exit(1)
+    joined = ' '.join(args)
+    if 'spec.replicas' in joined or 'readyReplicas' in joined:
+        print(st['deploy_replicas'])
+    elif 'girus-session' in joined:
+        print(st['deploy_session'])
+    sys.exit(0)
+sys.exit(1)
+""",
+            )
+            env = os.environ.copy()
+            env['HOME'] = str(fake_home)
+            env['PATH'] = f"{bin_dir}:{env['PATH']}"
+            repl = {'/tmp/k8s-fundamentos': str(kf_dir)}
+            for idx, task in enumerate(kf_lab['tasks'], 1):
+                val_cmd = task['validation'][0]['command']
+                _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertNotEqual(out_before, 'ok', msg=f'K8s Fundamentos T{idx} passou antes da hora')
+                for cmd in extract_girus_copyable_commands(task):
+                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                    self.assertEqual(rc_s, 0, msg=f'K8s Fundamentos T{idx} comando falhou ({cmd}): {err_s}')
+                rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, 'ok')
+
+        # 4. iteam-observabilidade (Nginx nativo simulado via processo real exec -a nginx + curl shim)
+        obs_lab = load_lab('iteam-observabilidade')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            obs_dir = tmp_path / 'iteam-obs'
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            obs_state = tmp_path / 'obs.json'
+            obs_state.write_text(json.dumps({'running': False, 'pid': None}), encoding='utf-8')
+            write_executable(
+                bin_dir / 'nginx',
+                f"""#!/usr/bin/env python3
+import json, os, pathlib, signal, subprocess, sys
 sp = pathlib.Path({str(obs_state)!r})
 st = json.loads(sp.read_text())
 args = sys.argv[1:]
-if args[:1] == ['info']:
+pid_path = pathlib.Path({str(obs_dir / 'nginx.pid')!r})
+if '-v' in args:
+    sys.stderr.write('nginx version: nginx/1.27.4\\n')
     sys.exit(0)
-if args[:1] == ['rm']:
-    st['exists'] = False
+if '-s' in args and 'stop' in args:
+    if pid_path.exists():
+        pid = int(pid_path.read_text().strip())
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        pid_path.unlink(missing_ok=True)
     st['running'] = False
-    st['logs'] = []
+    st['pid'] = None
     sp.write_text(json.dumps(st))
     sys.exit(0)
-if args[:1] == ['run']:
-    st['exists'] = True
+if '-c' in args:
+    proc = subprocess.Popen(
+        ['bash', '-c', 'exec -a nginx sleep 30'],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+    pid_path.write_text(f'{{proc.pid}}\\n')
     st['running'] = True
-    st['finished'] = '0001-01-01T00:00:00Z'
+    st['pid'] = proc.pid
     sp.write_text(json.dumps(st))
-    sys.exit(0)
-if args[:1] == ['stop']:
-    st['running'] = False
-    st['finished'] = '2026-12-08T12:00:00Z'
-    sp.write_text(json.dumps(st))
-    sys.exit(0)
-if args[:1] == ['start']:
-    st['running'] = True
-    sp.write_text(json.dumps(st))
-    sys.exit(0)
-if args[:1] == ['logs']:
-    print('\\n'.join(st['logs']))
-    sys.exit(0)
-if args[:1] in (['stats'], ['ps']):
-    print('iteam-obs')
-    sys.exit(0)
-if args[:1] == ['inspect']:
-    if not st['exists']:
-        sys.exit(1)
-    fmt = args[2]
-    if 'Running' in fmt:
-        print('true' if st['running'] else 'false')
-    elif 'FinishedAt' in fmt:
-        print(st['finished'])
     sys.exit(0)
 sys.exit(1)
 """,
@@ -1211,32 +1894,56 @@ import json, pathlib, sys
 sp = pathlib.Path({str(obs_state)!r})
 st = json.loads(sp.read_text())
 args = sys.argv[1:]
-url = next((a for a in args if a.startswith('http://')), '')
-if not st['running']:
-    sys.exit(7)
-if '/inexistente-iteam' in url:
-    st['logs'].append('127.0.0.1 - - "GET /inexistente-iteam HTTP/1.1" 404 153')
-    sp.write_text(json.dumps(st))
-    print('404')
+if '--version' in args:
+    print('curl 8.5.0')
     sys.exit(0)
-st['logs'].append('127.0.0.1 - - "GET / HTTP/1.1" 200 615')
-sp.write_text(json.dumps(st))
-print('200')
+if not st['running']:
+    sys.stderr.write('curl: (7) Failed to connect to 127.0.0.1 port 18080: Connection refused\\n')
+    sys.exit(7)
+url = next((a for a in args if a.startswith('http://')), '')
+log_path = pathlib.Path({str(obs_dir / 'access.log')!r})
+if '/nginx_status' in url:
+    print('Active connections: 1 ')
+    print('server accepts handled requests')
+    print(' 3 3 3 ')
+    sys.exit(0)
+if '/inexistente-iteam' in url:
+    with log_path.open('a') as fh:
+        fh.write('127.0.0.1 - - "GET /inexistente-iteam HTTP/1.1" 404 153\\n')
+    if '-w' in args:
+        print('404' if '%{{http_code}}' in ' '.join(args) and 'HTTP' not in ' '.join(args) else 'HTTP 404')
+    sys.exit(0)
+with log_path.open('a') as fh:
+    fh.write('127.0.0.1 - - "GET / HTTP/1.1" 200 615\\n')
+if '-w' in args:
+    w_idx = args.index('-w')
+    fmt = args[w_idx + 1]
+    print('200' if fmt == '%{{http_code}}' else 'HTTP 200')
 sys.exit(0)
 """,
             )
             env = os.environ.copy()
             env['PATH'] = f"{bin_dir}:{env['PATH']}"
-            for idx, task in enumerate(obs_lab['tasks'], 1):
-                val_cmd = task['validation'][0]['command']
-                _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env)
-                self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'Obs T{idx} passou antes da hora')
-                for cmd in extract_girus_copyable_commands(task):
-                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env)
-                    self.assertEqual(rc_s, 0, msg=f'Obs T{idx} comando falhou ({cmd}): {err_s}')
-                rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env)
-                self.assertEqual(rc, 0, msg=err)
-                self.assertEqual(out, 'ITEAM_OK')
+            repl = {'/tmp/iteam-obs': str(obs_dir)}
+            try:
+                for idx, task in enumerate(obs_lab['tasks'], 1):
+                    val_cmd = task['validation'][0]['command']
+                    _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                    self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'Obs T{idx} passou antes da hora')
+                    for cmd in extract_girus_copyable_commands(task):
+                        rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
+                        self.assertEqual(rc_s, 0, msg=f'Obs T{idx} comando falhou ({cmd}): {err_s}')
+                    rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
+                    self.assertEqual(rc, 0, msg=err)
+                    self.assertEqual(out, 'ITEAM_OK')
+            finally:
+                import signal
+                st = json.loads(obs_state.read_text(encoding='utf-8'))
+                if st.get('pid'):
+                    try:
+                        os.kill(int(st['pid']), signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
 
 
 if __name__ == '__main__':
