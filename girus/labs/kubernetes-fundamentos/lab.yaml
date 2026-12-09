@@ -1,0 +1,152 @@
+# Origem: template oficial kubernetes-fundamentos (ConfigMap kubernetes-fundamentos-lab)
+# Projeto upstream: LINUXtips / badtuxx/girus-cli (v0.6.1) — https://github.com/badtuxx/girus-cli
+# Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
+# Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
+# Modificação local (2026-12-08): isolamento no cluster Kind dedicado (iteam-k8s-lab), proveniência por sessão (girus-session), gravação explícita de manifestos com imagens fixadas (nginx:1.27.4-alpine) e adequação ao parser real do frontend Girus (LabWorkspace.tsx:renderStep).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubernetes-fundamentos-lab
+  namespace: girus
+  labels:
+    app: girus-lab-template
+data:
+  lab.yaml: |
+    name: kubernetes-fundamentos
+    title: "Introdução ao Kubernetes"
+    description: "Aprenda comandos básicos do Kubernetes para gerenciar recursos em um cluster isolado. Este laboratório guiado apresenta a exploração do cluster, criação de Pods e gerenciamento de Deployments com explicações passo a passo."
+    duration: 20m
+    image: "linuxtips/girus-kind-single-node:0.1"
+    privileged: false
+    tasks:
+      - name: "Explorando o Cluster"
+        description: "Conecte o kubectl ao cluster Kubernetes dedicado do laboratório e aprenda os comandos essenciais para inspecionar nós, namespaces e componentes internos."
+        steps:
+          - "**Objetivo e contexto:** Neste laboratório você trabalhará em um cluster Kubernetes dedicado e isolado (<code>iteam-k8s-lab</code>). Por segurança, o terminal inicial não possui <code>~/.kube/config</code> configurado. Carregue primeiro o kubeconfig isolado do laboratório e crie o diretório de evidências <code>/tmp/k8s-fundamentos</code>."
+          - '`mkdir -p ~/.kube /tmp/k8s-fundamentos && kubectl -n lab-test-user get secret iteam-k8s-lab-kubeconfig -o jsonpath=''{.data.config}'' | base64 -d > ~/.kube/config && chmod 600 ~/.kube/config`'
+          - "**Verificando a identidade do cluster isolado:** Confirme que o contexto ativo é <code>kind-iteam-k8s-lab</code>, que há apenas 1 nó do tipo <code>control-plane</code> e que o namespace <code>girus</code> não existe neste cluster (saída esperada: contexto <code>kind-iteam-k8s-lab</code>, <code>node/iteam-k8s-lab-control-plane</code> e erro <code>NotFound</code> para <code>girus</code>)."
+          - '`kubectl config current-context && kubectl get nodes -o name && (kubectl get namespace girus || true)`'
+          - "**Verificando a versão do Kubernetes:** O comando <code>kubectl version</code> exibe a versão do cliente (ferramenta <code>kubectl</code>) e a versão do servidor (API Server do cluster)."
+          - '`kubectl version`'
+          - "**Inspecionando os nós em modo detalhado:** Um nó (node) é a máquina que executa os Pods. A flag <code>-o wide</code> mostra IP interno, sistema operacional, kernel e container runtime (esperado: 1 nó com status <code>Ready</code>)."
+          - '`kubectl get nodes -o wide`'
+          - "**Listando namespaces e pods de sistema:** Namespaces dividem logicamente os recursos do cluster. O namespace <code>kube-system</code> abriga componentes críticos como CoreDNS, kube-proxy e etcd."
+          - '`kubectl get namespaces && kubectl get pods -n kube-system`'
+          - "**Descrevendo o nó e registrando evidência:** O comando <code>kubectl describe node</code> detalha capacidade, condições e eventos. O comando abaixo obtém dinamicamente o nome do nó, grava em <code>/tmp/k8s-fundamentos/node.txt</code> e exibe as primeiras 30 linhas da descrição."
+          - '`NODE_NAME=$(kubectl get nodes -o jsonpath=''{.items[0].metadata.name}'') && echo "$NODE_NAME" > /tmp/k8s-fundamentos/node.txt && kubectl describe node "$NODE_NAME" | head -n 30`'
+        tips:
+          - type: "info"
+            title: "kubectl como ferramenta principal"
+            content: "O `kubectl` é a ferramenta de linha de comando para interagir com o Kubernetes. Sempre que tiver dúvidas sobre um comando, use `kubectl --help` ou `kubectl <comando> --help`."
+          - type: "tip"
+            title: "Formatos de saída"
+            content: "Você pode mudar o formato de saída de qualquer comando `kubectl` usando `-o yaml`, `-o json`, `-o wide` ou `-o custom-columns`. Exemplo: `kubectl get pods -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,STATUS:.status.phase`."
+          - type: "warning"
+            title: "Erro Forbidden ou conexão recusada"
+            content: "Se receber `Forbidden` ou erro de conexão ao rodar `kubectl`, execute novamente o Passo 1 para recriar `~/.kube/config` apontando para o cluster isolado `iteam-k8s-lab`."
+        validation:
+          - command: >-
+              ctx=$(kubectl config current-context 2>/dev/null || true)
+              && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+              && test "$ctx" != "kind-girus"
+              && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
+              && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+              && echo "$nodes" | grep -q "control-plane"
+              && ! echo "$nodes" | grep -q "girus-control-plane"
+              && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+              && test -s /tmp/k8s-fundamentos/node.txt
+              && actual_node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+              && recorded_node=$(tr -d ' \r\n' < /tmp/k8s-fundamentos/node.txt)
+              && test -n "$actual_node"
+              && test "$recorded_node" = "$actual_node"
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Carregue o kubeconfig do cluster isolado (Passo 1) e execute a inspeção do nó para gravar /tmp/k8s-fundamentos/node.txt."
+
+      - name: "Criando um Pod"
+        description: "Crie um namespace dedicado, escreva um manifesto YAML de Pod com imagem fixada, aplique-o no cluster e inspecione logs e resposta HTTP."
+        steps:
+          - "**Pré-requisito:** Conclua a Tarefa 1 para que <code>~/.kube/config</code> aponte para o cluster isolado <code>kind-iteam-k8s-lab</code>. Primeiro, recrie o namespace <code>k8s-demo</code> em estado limpo para evitar resíduos de sessões anteriores."
+          - '`kubectl delete namespace k8s-demo --ignore-not-found --wait=true && kubectl create namespace k8s-demo`'
+          - "**Criando o manifesto do Pod:** Um Pod é a menor unidade executável no Kubernetes. O comando abaixo grava <code>/tmp/k8s-fundamentos/pod.yaml</code> com a imagem fixada <code>nginx:1.27.4-alpine</code> e etiqueta o recurso com a sua sessão atual (<code>girus-session</code>)."
+          - '`mkdir -p /tmp/k8s-fundamentos && printf ''apiVersion: v1\nkind: Pod\nmetadata:\n  name: nginx-pod\n  namespace: k8s-demo\n  labels:\n    app: nginx\n    girus-session: %s\nspec:\n  containers:\n  - name: nginx\n    image: nginx:1.27.4-alpine\n    ports:\n    - containerPort: 80\n'' "$(hostname)" > /tmp/k8s-fundamentos/pod.yaml && cat /tmp/k8s-fundamentos/pod.yaml`'
+          - "**Aplicando e aguardando o Pod ficar pronto:** Aplique o manifesto e aguarde a condição <code>Ready</code> (saída esperada: <code>pod/nginx-pod condition met</code> e status <code>Running</code>)."
+          - '`kubectl apply -f /tmp/k8s-fundamentos/pod.yaml && kubectl wait --for=condition=Ready pod/nginx-pod -n k8s-demo --timeout=120s && kubectl get pods -n k8s-demo`'
+          - "**Verificando os logs do container:** Confirme que o servidor Nginx inicializou corretamente consultando os logs do Pod."
+          - '`kubectl logs nginx-pod -n k8s-demo`'
+          - "**Testando o servidor HTTP dentro do Pod:** Execute <code>curl</code> dentro do container sem abrir um shell interativo bloqueante; a saída deve mostrar as primeiras linhas do HTML de boas-vindas do Nginx."
+          - '`kubectl exec nginx-pod -n k8s-demo -- curl -fsS http://localhost:80 | head -n 5`'
+          - "**Inspecionando eventos e condições do Pod:** O comando <code>describe</code> exibe eventos de agendamento, download da imagem e inicialização do container."
+          - '`kubectl describe pod nginx-pod -n k8s-demo | tail -n 20`'
+        tips:
+          - type: "warning"
+            title: "Cuidado com imagens latest"
+            content: "Em produção, evite usar a tag `latest`. Prefira versões fixadas e específicas, como `nginx:1.27.4-alpine`, para garantir reprodutibilidade entre execuções."
+          - type: "info"
+            title: "Acesso interativo com exec"
+            content: "Caso queira abrir um shell interativo dentro de containers Alpine, use `kubectl exec -it nginx-pod -n k8s-demo -- /bin/sh` e digite `exit` para retornar ao terminal."
+          - type: "tip"
+            title: "Ciclo de vida dos Pods"
+            content: "Os Pods podem passar pelos estados `Pending` (aguardando agendamento), `Running` (em execução), `Succeeded` (concluído), `Failed` (falhou) ou `Unknown`."
+        validation:
+          - command: >-
+              ctx=$(kubectl config current-context 2>/dev/null || true)
+              && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+              && test "$ctx" != "kind-girus"
+              && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
+              && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+              && echo "$nodes" | grep -q "control-plane"
+              && ! echo "$nodes" | grep -q "girus-control-plane"
+              && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+              && test -s /tmp/k8s-fundamentos/pod.yaml
+              && phase=$(kubectl get pod nginx-pod -n k8s-demo -o jsonpath='{.status.phase}' 2>/dev/null || true)
+              && ready=$(kubectl get pod nginx-pod -n k8s-demo -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+              && sess=$(kubectl get pod nginx-pod -n k8s-demo -o jsonpath='{.metadata.labels.girus-session}' 2>/dev/null || true)
+              && test "$phase" = "Running"
+              && test "$ready" = "True"
+              && test "$sess" = "$(hostname)"
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Crie /tmp/k8s-fundamentos/pod.yaml com a label girus-session da sessão atual, aplique em k8s-demo e aguarde o Pod nginx-pod ficar Running e Ready."
+
+      - name: "Explorando Deployments"
+        description: "Gerencie aplicações com Deployments, crie múltiplas réplicas com seletor dedicado, escale a carga de trabalho e consulte o histórico de rollouts."
+        steps:
+          - "**Criando o manifesto do Deployment:** Deployments gerenciam ReplicaSets e mantêm o número desejado de réplicas em execução. O comando abaixo grava <code>/tmp/k8s-fundamentos/deployment.yaml</code> com 3 réplicas da imagem <code>nginx:1.27.4-alpine</code>, usando o seletor <code>app: nginx-deploy</code> para não colidir com o Pod avulso da tarefa anterior e registrando a label <code>girus-session</code>."
+          - '`printf ''apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nginx-deployment\n  namespace: k8s-demo\n  labels:\n    app: nginx-deploy\n    girus-session: %s\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: nginx-deploy\n  template:\n    metadata:\n      labels:\n        app: nginx-deploy\n    spec:\n      containers:\n      - name: nginx\n        image: nginx:1.27.4-alpine\n        ports:\n        - containerPort: 80\n'' "$(hostname)" > /tmp/k8s-fundamentos/deployment.yaml && cat /tmp/k8s-fundamentos/deployment.yaml`'
+          - "**Aplicando o Deployment e acompanhando o rollout:** Aplique o manifesto e aguarde todas as 3 réplicas ficarem prontas (saída esperada: <code>successfully rolled out</code> e <code>3/3</code> em READY)."
+          - '`kubectl apply -f /tmp/k8s-fundamentos/deployment.yaml && kubectl rollout status deployment/nginx-deployment -n k8s-demo --timeout=120s && kubectl get deployments,pods -n k8s-demo`'
+          - "**Escalando o Deployment para 5 réplicas:** Aumente a escala para 5 réplicas, aguarde a conclusão e liste os Pods filtrando por <code>app=nginx-deploy</code>."
+          - '`kubectl scale deployment nginx-deployment --replicas=5 -n k8s-demo && kubectl rollout status deployment/nginx-deployment -n k8s-demo --timeout=120s && kubectl get pods -n k8s-demo -l app=nginx-deploy`'
+          - "**Consultando o histórico de implantações:** O histórico de revisões permite auditar mudanças e realizar rollbacks caso uma atualização falhe. Clique em **Validar Tarefa** antes de executar qualquer limpeza."
+          - '`kubectl rollout history deployment nginx-deployment -n k8s-demo`'
+        tips:
+          - type: "info"
+            title: "Vantagens dos Deployments"
+            content: "Os Deployments oferecem gerenciamento declarativo de réplicas, atualizações controladas (`RollingUpdate`), autocura (self-healing) e rollback de versões."
+          - type: "warning"
+            title: "Seletores e labels"
+            content: "Os rótulos em `spec.selector.matchLabels` devem corresponder aos rótulos em `spec.template.metadata.labels`, caso contrário o Deployment será rejeitado pela API."
+          - type: "warning"
+            title: "Limpeza após validação"
+            content: "Execute o comando abaixo **somente após** clicar em Validar Tarefa e receber a aprovação desta etapa, pois o validador verifica o Deployment no cluster e o arquivo local:\n\n`kubectl delete namespace k8s-demo --ignore-not-found && rm -rf /tmp/k8s-fundamentos`"
+        validation:
+          - command: >-
+              ctx=$(kubectl config current-context 2>/dev/null || true)
+              && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+              && test "$ctx" != "kind-girus"
+              && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
+              && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+              && echo "$nodes" | grep -q "control-plane"
+              && ! echo "$nodes" | grep -q "girus-control-plane"
+              && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+              && test -s /tmp/k8s-fundamentos/deployment.yaml
+              && spec_rep=$(kubectl get deployment nginx-deployment -n k8s-demo -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
+              && ready_rep=$(kubectl get deployment nginx-deployment -n k8s-demo -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+              && sess=$(kubectl get deployment nginx-deployment -n k8s-demo -o jsonpath='{.metadata.labels.girus-session}' 2>/dev/null || true)
+              && test "$spec_rep" = "5"
+              && test "$ready_rep" = "5"
+              && test "$sess" = "$(hostname)"
+              && echo 'ok'
+            expectedOutput: "ok"
+            errorMessage: "Crie /tmp/k8s-fundamentos/deployment.yaml com a label girus-session da sessão atual, aplique em k8s-demo e escale nginx-deployment para 5 réplicas prontas."

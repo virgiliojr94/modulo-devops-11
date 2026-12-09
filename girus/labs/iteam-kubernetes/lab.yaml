@@ -9,41 +9,51 @@ data:
   lab.yaml: |
     name: iteam-kubernetes
     title: "ITEAM — Kubernetes: Deployment, Service, Scaling e Self-healing"
-    description: "Extensão mínima do laboratório oficial kubernetes-deployment cobrindo identificação do cluster interno, Deployment Nginx, Service, acesso HTTP, scaling (2 para 4), self-healing e limpeza."
+    description: "Prática guiada em cluster Kubernetes isolado cobrindo identificação do cluster dedicado, Deployment Nginx com imagem fixada, Service NodePort, acesso HTTP, scaling (2 para 4), self-healing e limpeza completa."
     duration: 45m
     image: linuxtips/girus-kind-single-node:0.1
-    privileged: true
+    privileged: false
     tasks:
     - name: Namespace e Deployment Nginx (2 réplicas)
-      description: Identifique o cluster Kubernetes interno do laboratório, crie um namespace isolado e implante o Nginx com duas réplicas saudáveis.
+      description: Conecte o kubectl ao cluster Kubernetes dedicado do laboratório, crie um namespace isolado e implante o Nginx com duas réplicas saudáveis.
       steps:
-      - "**Identificação do cluster interno:** Antes de criar qualquer recurso, confirme que o contexto ativo pertence ao cluster interno do laboratório. O resultado esperado deve iniciar com <code>kind-</code>."
+      - "**Carregando o cluster isolado do laboratório:** Por segurança, o terminal inicial não possui <code>~/.kube/config</code> configurado. Carregue primeiro o kubeconfig do cluster dedicado <code>iteam-k8s-lab</code> e prepare o diretório <code>/tmp/iteam-k8s</code>."
+      - '`mkdir -p ~/.kube /tmp/iteam-k8s && kubectl -n lab-test-user get secret iteam-k8s-lab-kubeconfig -o jsonpath=''{.data.config}'' | base64 -d > ~/.kube/config && chmod 600 ~/.kube/config`'
+      - "**Identificação do cluster interno:** Antes de criar qualquer recurso, confirme que o contexto ativo pertence ao cluster dedicado do laboratório. O resultado esperado é <code>kind-iteam-k8s-lab</code> (iniciando com <code>kind-</code> e diferente de <code>kind-girus</code>)."
       - '`kubectl config current-context`'
-      - Confirme que o cluster possui apenas 1 nó do tipo <code>control-plane</code>.
+      - Confirme que o cluster possui apenas 1 nó do tipo <code>control-plane</code> (<code>node/iteam-k8s-lab-control-plane</code>).
       - '`kubectl get nodes -o name`'
       - Verifique que o namespace <code>girus</code> não existe neste cluster interno (evitando atuar no cluster do host). O resultado esperado é uma mensagem de erro contendo <code>NotFound</code>; o sufixo <code>|| true</code> evita erro no terminal ao copiar.
       - '`kubectl get namespace girus || true`'
-      - Limpe qualquer diretório residual em <code>/tmp/iteam-k8s</code>, crie o diretório de evidências e crie o namespace isolado <code>iteam-k8s</code>.
-      - '`rm -rf /tmp/iteam-k8s && mkdir -p /tmp/iteam-k8s && kubectl create namespace iteam-k8s`'
-      - Crie o Deployment <code>nginx-app</code> no namespace <code>iteam-k8s</code> com a imagem <code>nginx:alpine</code> e 2 réplicas. O Kubernetes atribuirá automaticamente a label <code>app=nginx-app</code>.
-      - '`kubectl -n iteam-k8s create deployment nginx-app --image=nginx:alpine --replicas=2`'
+      - Limpe qualquer diretório residual em <code>/tmp/iteam-k8s</code> e qualquer namespace <code>iteam-k8s</code> remanescente de sessões anteriores, criando um namespace limpo para esta sessão.
+      - '`rm -rf /tmp/iteam-k8s && mkdir -p /tmp/iteam-k8s && kubectl delete namespace iteam-k8s --ignore-not-found --wait=true && kubectl create namespace iteam-k8s`'
+      - Crie o Deployment <code>nginx-app</code> no namespace <code>iteam-k8s</code> com a imagem fixada <code>nginx:1.27.4-alpine</code> e 2 réplicas, marcando o recurso com a etiqueta <code>girus-session</code> da sua sessão atual.
+      - '`kubectl -n iteam-k8s create deployment nginx-app --image=nginx:1.27.4-alpine --replicas=2 && kubectl -n iteam-k8s label deployment nginx-app "girus-session=$(hostname)"`'
       - Aguarde até que as 2 réplicas fiquem prontas (<code>successfully rolled out</code>).
       - '`kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s`'
       - Registre a contagem inicial de réplicas prontas no arquivo <code>/tmp/iteam-k8s/replicas-inicial.txt</code> e confira que o valor gravado é <code>2</code>.
       - '`kubectl -n iteam-k8s get deployment nginx-app -o jsonpath=''{.status.readyReplicas}'' > /tmp/iteam-k8s/replicas-inicial.txt && cat /tmp/iteam-k8s/replicas-inicial.txt`'
+      tips:
+      - type: warning
+        title: Erro Forbidden ao executar kubectl
+        content: "Se aparecer `Forbidden` ou erro de conexão, execute novamente o primeiro passo para gravar `~/.kube/config` com o kubeconfig do cluster isolado `iteam-k8s-lab`."
       validation:
       - command: >-
-          ctx=$(kubectl config current-context)
+          ctx=$(kubectl config current-context 2>/dev/null || true)
           && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
-          && nodes=$(kubectl get nodes -o name)
+          && test "$ctx" != "kind-girus"
+          && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
           && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
           && echo "$nodes" | grep -q "control-plane"
-          && { girus_ns=$(kubectl get namespace girus 2>&1); rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+          && ! echo "$nodes" | grep -q "girus-control-plane"
+          && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
           && kubectl get namespace iteam-k8s >/dev/null
           && img=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.template.spec.containers[0].image}')
-          && test "$img" = "nginx:alpine"
+          && test "$img" = "nginx:1.27.4-alpine"
           && sel=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.selector.matchLabels.app}')
           && test "$sel" = "nginx-app"
+          && sess=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.metadata.labels.girus-session}')
+          && test "$sess" = "$(hostname)"
           && spec_rep=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.spec.replicas}')
           && ready_rep=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.status.readyReplicas}')
           && test "$spec_rep" = "2"
@@ -52,7 +62,7 @@ data:
           && test "$(tr -d ' \r\n' < /tmp/iteam-k8s/replicas-inicial.txt)" = "2"
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Confirme o cluster interno do lab (kind-*, 1 nó control-plane, sem ns girus), crie iteam-k8s, nginx-app (2/2 Ready) e /tmp/iteam-k8s/replicas-inicial.txt.
+        errorMessage: Confirme o cluster isolado do lab (kind-*, != kind-girus, 1 nó control-plane, sem ns girus), crie iteam-k8s, nginx-app (nginx:1.27.4-alpine, 2/2 Ready, girus-session) e /tmp/iteam-k8s/replicas-inicial.txt.
     - name: Service e acesso HTTP
       description: Exponha o Deployment com um Service e valide resposta HTTP 200 real.
       steps:
@@ -64,7 +74,17 @@ data:
       - '`NODE_IP=$(kubectl get nodes -o jsonpath=''{.items[0].status.addresses[?(@.type=="InternalIP")].address}'') && NODE_PORT=$(kubectl -n iteam-k8s get svc nginx-service -o jsonpath=''{.spec.ports[0].nodePort}'') && echo "NODE_IP=$NODE_IP NODE_PORT=$NODE_PORT" && curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "http://${NODE_IP}:${NODE_PORT}/" && curl -fsS "http://${NODE_IP}:${NODE_PORT}/" | grep -i "<title>"`'
       validation:
       - command: >-
-          svc_port=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.ports[0].port}')
+          ctx=$(kubectl config current-context 2>/dev/null || true)
+          && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+          && test "$ctx" != "kind-girus"
+          && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
+          && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+          && echo "$nodes" | grep -q "control-plane"
+          && ! echo "$nodes" | grep -q "girus-control-plane"
+          && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+          && sess=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.metadata.labels.girus-session}')
+          && test "$sess" = "$(hostname)"
+          && svc_port=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.ports[0].port}')
           && svc_sel=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.selector.app}')
           && node_port=$(kubectl -n iteam-k8s get service nginx-service -o jsonpath='{.spec.ports[0].nodePort}')
           && node_ip=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
@@ -79,7 +99,7 @@ data:
           && echo "$body" | grep -qi "nginx"
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Exponha nginx-app via Service nginx-service (porta 80, NodePort), verifique endpoints ativos e valide HTTP 200.
+        errorMessage: Exponha nginx-app da sessão atual via Service nginx-service (porta 80, NodePort), verifique endpoints ativos e valide HTTP 200.
     - name: Scaling (2 para 4) e Self-healing
       description: Escale para 4 réplicas e comprove a recriação automática após excluir um Pod.
       steps:
@@ -95,7 +115,17 @@ data:
       - '`kubectl -n iteam-k8s rollout status deployment/nginx-app --timeout=120s && kubectl -n iteam-k8s get pods -l app=nginx-app`'
       validation:
       - command: >-
-          test -f /tmp/iteam-k8s/replicas-inicial.txt
+          ctx=$(kubectl config current-context 2>/dev/null || true)
+          && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
+          && test "$ctx" != "kind-girus"
+          && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
+          && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
+          && echo "$nodes" | grep -q "control-plane"
+          && ! echo "$nodes" | grep -q "girus-control-plane"
+          && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+          && sess=$(kubectl -n iteam-k8s get deployment nginx-app -o jsonpath='{.metadata.labels.girus-session}')
+          && test "$sess" = "$(hostname)"
+          && test -f /tmp/iteam-k8s/replicas-inicial.txt
           && test "$(tr -d ' \r\n' < /tmp/iteam-k8s/replicas-inicial.txt)" = "2"
           && test -f /tmp/iteam-k8s/pods-antes.txt
           && test -f /tmp/iteam-k8s/pod-removido.txt
@@ -115,11 +145,11 @@ data:
           && test -n "$new_pod"
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
-        errorMessage: Comprove a transição de 2 para 4 réplicas, registre pods-antes.txt e pod-removido.txt, delete o Pod e aguarde o novo Pod substituto ficar Running.
+        errorMessage: Comprove a transição de 2 para 4 réplicas na sessão atual, registre pods-antes.txt e pod-removido.txt, delete o Pod e aguarde o novo Pod substituto ficar Running.
     - name: Limpeza completa
       description: Reconfirme o cluster interno do laboratório e remova todos os recursos isolados criados no namespace de treino.
       steps:
-      - "**Reconfirmação do cluster interno:** Antes de remover recursos, confirme novamente que o contexto ativo inicia com <code>kind-</code>."
+      - "**Reconfirmação do cluster interno:** Antes de remover recursos, confirme novamente que o contexto ativo inicia com <code>kind-</code> e é diferente de <code>kind-girus</code>."
       - '`kubectl config current-context`'
       - Confirme que o cluster continua exibindo apenas 1 nó <code>control-plane</code>.
       - '`kubectl get nodes -o name`'
@@ -136,16 +166,18 @@ data:
         content: "Execute o comando abaixo **somente após** clicar em Validar Tarefa e receber a aprovação desta etapa, caso contrário a validação falhará por ausência do arquivo `/tmp/iteam-k8s/pod-removido.txt`: `rm -rf /tmp/iteam-k8s`"
       validation:
       - command: >-
-          ctx=$(kubectl config current-context)
+          ctx=$(kubectl config current-context 2>/dev/null || true)
           && case "$ctx" in kind-*) ;; *) exit 1 ;; esac
-          && nodes=$(kubectl get nodes -o name)
+          && test "$ctx" != "kind-girus"
+          && nodes=$(kubectl get nodes -o name 2>/dev/null || true)
           && test "$(echo "$nodes" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
           && echo "$nodes" | grep -q "control-plane"
-          && { girus_ns=$(kubectl get namespace girus 2>&1); rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
+          && ! echo "$nodes" | grep -q "girus-control-plane"
+          && { rc=0; girus_ns=$(kubectl get namespace girus 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$girus_ns" | grep -qi "not found"; }
           && test -f /tmp/iteam-k8s/pod-removido.txt
           && test -s /tmp/iteam-k8s/pod-removido.txt
           && kubectl get namespaces >/dev/null
-          && { out=$(kubectl get namespace iteam-k8s 2>&1); rc=$?; test "$rc" -ne 0 && echo "$out" | grep -qi "not found"; }
+          && { rc=0; out=$(kubectl get namespace iteam-k8s 2>&1) || rc=$?; test "$rc" -ne 0 && echo "$out" | grep -qi "not found"; }
           && echo ITEAM_OK
         expectedOutput: ITEAM_OK
         errorMessage: Confirme o cluster interno do lab, conclua a prática anterior e remova o namespace iteam-k8s mantendo o cluster acessível.
