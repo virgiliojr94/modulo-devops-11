@@ -2,6 +2,15 @@
 
 [Slides de referência](https://drive.google.com/open?id=1hlucL5GE__1ER33gw2eIzkZGHj2dvrBN) · [Voltar à trilha](../README.md)
 
+## Entrega desta aula — M2
+**Primeiro:** [siga o guia único de entrega](../ENTREGA.md). Seu trabalho fica no seu repositório GitHub, não no clone do curso.
+
+- **Onde trabalhar:** No Girus: execute os dois labs. No WSL: retome o projeto próprio e execute a atividade independente usando Docker Desktop.
+- **Lab:** linux-comandos-basicos + docker-fundamentos.
+- **O que entregar:** scripts/check-env.sh executável e evidência de Nginx de treino.
+- **Evidência:** evidencias/M2.md — Saída do script, docker ps, HTTP 200, logs e remoção do container.
+- **Como enviar:** siga os passos 3.3 a 3.6 do guia (evidência → commit → push → PR → revisão → merge → confirmação). Capture as saídas durante a prática, antes da verificação final do Girus.
+
 ## Você já deve saber
 Concluir ou registrar as pendências dos marcos anteriores.
 
@@ -19,7 +28,7 @@ Terminal Linux, imagem, container, Docker Hub, execução e ciclo de vida.
 ## Critério de pronto
 Script versionado e executável; saída de `docker ps`, HTTP 200, logs e confirmação da remoção.
 
-Registre o marco M2 em `evidencias/M2.md` no seu repositório, abra PR com o [modelo](../modelos/PR.md) e faça push antes de encerrar o Girus.
+Use o bloco Entrega desta aula e o [guia de entrega](../ENTREGA.md) para salvar a evidência no projeto próprio e enviar o PR.
 
 ## Se você travou
 Se `localhost` não responder no navegador, use `curl` dentro do laboratório. Verifique a porta e `docker info`.

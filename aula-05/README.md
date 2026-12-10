@@ -2,6 +2,15 @@
 
 [Slides de referência](https://drive.google.com/open?id=1wizSbRFYbZVIG_F4JKc0gN2aKT9r0Vts) · [Voltar à trilha](../README.md)
 
+## Entrega desta aula — M5
+**Primeiro:** [siga o guia único de entrega](../ENTREGA.md). Seu trabalho fica no seu repositório GitHub, não no clone do curso.
+
+- **Onde trabalhar:** No Girus: pratique build; no WSL: trabalhe no projeto; no GitHub: habilite Pages e acompanhe o deploy. Registre a evidência pós-merge pelo procedimento 3.5 do guia.
+- **Lab:** iteam-ci-local (reuso).
+- **O que entregar:** .github/workflows/deploy.yml e site publicado.
+- **Evidência:** evidencias/M5.md — Run após merge, URL, HTTP e conteúdo confirmado, distinção Pages/Docker.
+- **Como enviar:** siga os passos 3.3 a 3.6 do guia (evidência → commit → push → PR → revisão → merge → confirmação). Capture as saídas durante a prática, antes da verificação final do Girus.
+
 ## Você já deve saber
 Concluir ou registrar as pendências dos marcos anteriores.
 
@@ -20,7 +29,7 @@ iteam-ci-local (build local) + GitHub Pages. Consulte [GIRUS.md](../GIRUS.md) e 
 ## Critério de pronto
 URL acessível, execução após merge, conteúdo correspondente e teste HTTP; documentação do fluxo separado do Docker.
 
-Registre o marco M5 em `evidencias/M5.md` no seu repositório, abra PR com o [modelo](../modelos/PR.md) e faça push antes de encerrar o Girus.
+Use o bloco Entrega desta aula e o [guia de entrega](../ENTREGA.md) para salvar a evidência no projeto próprio e enviar o PR.
 
 ## Se você travou
 Pages requer rede e configuração/permissão do repositório. Se bloqueado por política, registre o impedimento; não declare deploy concluído.
