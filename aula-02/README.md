@@ -22,7 +22,7 @@ Terminal Linux, imagem, container, Docker Hub, execução e ciclo de vida.
 
 ## Atividade versionada
 1. Faça o laboratório Linux: navegação, arquivos, leitura e permissões básicas. Em seguida, faça o lab Docker oficial.
-2. Suba um Nginx de treinamento em porta livre (ex.: 8080), liste e inspecione o container, faça uma requisição HTTP com `curl` no mesmo lab e veja os logs.
+2. Suba um Nginx de treinamento em porta livre (ex.: 18081; 8000 e 8080 são usados pelo Girus), liste e inspecione o container, faça uma requisição HTTP com `curl` no WSL, onde executou o container de treino e veja os logs.
 3. Crie no projeto `scripts/check-env.sh` que verifica a presença de Git, Docker e acesso ao daemon; deve retornar código diferente de zero quando algo faltar. Use `chmod +x`. Registre saída e remova apenas o Nginx que criou.
 
 ## Critério de pronto
@@ -31,7 +31,7 @@ Script versionado e executável; saída de `docker ps`, HTTP 200, logs e confirm
 Use o bloco Entrega desta aula e o [guia de entrega](../ENTREGA.md) para salvar a evidência no projeto próprio e enviar o PR.
 
 ## Se você travou
-Se `localhost` não responder no navegador, use `curl` dentro do laboratório. Verifique a porta e `docker info`.
+Se `localhost` não responder no navegador, use `curl` no mesmo ambiente onde o container foi criado (Girus para o lab, WSL para o projeto). Verifique a porta e `docker info`.
 
 ## Referência oficial
 https://docs.docker.com/get-started/

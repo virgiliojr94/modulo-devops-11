@@ -23,10 +23,10 @@ iteam-git. Consulte [GIRUS.md](../GIRUS.md) e [laboratórios próprios](../girus
 ## Atividade versionada
 1. Execute o lab `iteam-git` no Girus: inicialize o repositório de treino, crie uma branch, faça commit e merge. Observe o histórico.
 2. No desafio, siga o passo 2 do guia para criar seu repositório vazio, copiar o starter para o WSL, autenticar e fazer o primeiro push da `main`.
-3. Abra uma branch `docs/objetivo`, descreva a aplicação no README, faça commit e push. Abra PR no seu próprio GitHub, peça revisão conforme instrução do professor e faça merge após revisão. Registre o link antes do merge e confirme a integração conforme o guia. Não faça alterações diretamente na main nos próximos marcos.
+3. Abra uma branch `docs/objetivo`, abra o README com nano README.md (no WSL, dentro do projeto próprio), descreva a aplicação com suas palavras, salve, faça commit e push conforme o guia. Abra PR no seu próprio GitHub, peça revisão conforme instrução do professor e faça merge após revisão. Registre o link antes do merge e confirme a integração conforme o guia. Não faça alterações diretamente na main nos próximos marcos.
 
 ## Critério de pronto
-`git log --oneline --graph --all`, PR com revisão e merge, arquivos iniciais no GitHub.
+`git --no-pager log --oneline --graph --all`, PR com revisão e merge, arquivos iniciais no GitHub.
 
 Use o bloco Entrega desta aula e o [guia de entrega](../ENTREGA.md) para salvar a evidência no projeto próprio e enviar o PR.
 

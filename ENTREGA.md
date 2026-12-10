@@ -2,6 +2,15 @@
 
 Você não precisa entregar nada no repositório do professor. A entrega é o link do **seu próprio repositório GitHub**, contendo o projeto Painel de Status, os arquivos que você criou e as evidências M1 a M8. Este guia ensina a entrega; os roteiros das aulas ensinam o que construir.
 
+## Resumo em 5 passos
+1. Abra o Girus e pratique o laboratório da aula.
+2. Crie **uma única vez** seu repositório GitHub, conforme o passo 2, e mantenha o projeto em ~/devops-status.
+3. Em cada aula, abra uma branch nesse projeto e faça a atividade do marco.
+4. Salve a evidência real em evidencias/M1.md, evidencias/M2.md etc.
+5. Faça commit, push e abra o PR no **seu** GitHub. O professor recebe o link do seu repositório; não o link do curso.
+
+Se ainda não tem o projeto próprio, comece pelo passo 2 antes da prática.
+
 ## 1. Entenda os três locais de trabalho
 
 | Local | Para que serve | O que fica lá |
@@ -79,10 +88,9 @@ Siga as instruções da tela de login (copie o código temporário somente para 
 Se ainda não criou seu projeto local, execute **uma única vez**:
 
 ```bash
-cd ~
-mkdir devops-status && cp -a ~/modulo-devops-11/starter/. ~/devops-status/
-cd ~/devops-status
-git init -b main
+cd ~ && mkdir devops-status && \
+  cp -a ~/modulo-devops-11/starter/. ~/devops-status/ && \
+  cd ~/devops-status && git init -b main
 ```
 
 Se mkdir informar que a pasta já existe, pare: não copie o starter novamente sobre o seu trabalho. Use o projeto que já criou. Se você já iniciou um repositório pessoal com outro nome, mantenha-o e use seu caminho e URL reais ao longo deste guia; não crie outro.
@@ -97,9 +105,10 @@ git config user.email "SEU-EMAIL-DO-GITHUB"
 Conecte a pasta ao seu repositório remoto vazio (o comando abaixo usa automaticamente o usuário autenticado; ajuste a URL se escolheu outro nome de repositório):
 
 ```bash
-ALUNO=$(gh api user --jq .login)
-git remote add origin "https://github.com/$ALUNO/devops-status.git"
-git remote -v
+ALUNO=$(gh api user --jq .login) && \
+  test -n "$ALUNO" && \
+  git remote add origin "https://github.com/$ALUNO/devops-status.git" && \
+  git remote -v
 ```
 
 Confira: a URL precisa mostrar **seu usuário**, não `virgiliojr94/modulo-devops-11`. Se origin já existir, não o substitua às cegas; verifique se está correto antes de continuar. Agora registre o projeto inicial:
@@ -108,8 +117,12 @@ Confira: a URL precisa mostrar **seu usuário**, não `virgiliojr94/modulo-devop
 git status
 git add .
 git diff --cached --stat
-git commit -m "chore: adiciona projeto inicial"
-git push -u origin main
+```
+
+Se a lista estiver correta, conclua:
+
+```bash
+git commit -m "chore: adiciona projeto inicial" && git push -u origin main
 ```
 
 Abra o **seu** repositório no navegador e atualize a página. Você deve ver README.md, src/, scripts/, test/, package.json e AGENTS.md. Se aparecer apenas a página de repositório vazio, o push ainda não foi concluído. Em caso de erro, leia a mensagem e confirme `gh auth status` e `git remote -v`. Não tente enviar ao repositório do professor.
@@ -123,9 +136,7 @@ Abra o **seu** repositório no navegador e atualize a página. Você deve ver RE
 No Ubuntu/WSL, a partir da segunda sessão (ou logo após o primeiro push):
 
 ```bash
-cd ~/devops-status
-git status
-git remote -v
+cd ~/devops-status && git status && git remote -v
 ```
 
 Se houver alterações não salvas ou PR anterior pendente, termine ou registre essa pendência antes de trocar de branch. Nunca descarte alterações para forçar a atualização.
@@ -133,8 +144,7 @@ Se houver alterações não salvas ou PR anterior pendente, termine ou registre 
 Se o marco anterior estiver integrado e o status estiver limpo:
 
 ```bash
-git switch main
-git pull --ff-only origin main
+git switch main && git pull --ff-only origin main
 ```
 
 Crie uma branch (linha de trabalho separada da main) para o marco atual. Para M1, use `git switch -c docs/objetivo`. Para M2, por exemplo:
@@ -146,6 +156,8 @@ git switch -c marco/m2
 Nos próximos marcos, substitua m2 por m3, m4 etc. Se a branch já existir, use `git switch marco/m2` (sem -c), com o nome correto. Se estiver em outro computador, primeiro clone **seu** repositório (não o do professor); por exemplo, depois de autenticar: `gh repo clone SEU-USUARIO/devops-status ~/devops-status`, substituindo SEU-USUARIO. Retome a branch correspondente se houver trabalho remoto ainda não integrado.
 
 ### 3.2 Faça o lab e depois a atividade do marco
+
+Antes de iniciar o lab, abra o arquivo de evidência no WSL conforme o passo 3.3. Você pode deixar uma janela do WSL e o navegador do Girus abertos ao mesmo tempo.
 
 - Abra http://localhost:8000, selecione o lab indicado na aula e siga o roteiro. O botão VERIFICAR valida a prática; a tela Parabéns confirma a conclusão daquele lab. Não envia a atividade ao GitHub.
 - Ao executar o lab, copie os comandos e resultados relevantes para o seu arquivo de evidências no WSL **antes de clicar na última verificação ou sair**. Se o terminal desaparecer na tela final, você ainda terá o registro salvo. Print de conclusão é opcional e não substitui execução.
@@ -160,33 +172,34 @@ Evidência é um registro verificável do que você fez: comando executado, saí
 No Ubuntu/WSL, na sua branch, por exemplo para M2:
 
 ```bash
-cd ~/devops-status
-mkdir -p evidencias
-nano evidencias/M2.md
+cd ~/devops-status && mkdir -p evidencias && nano evidencias/M2.md
 ```
 
 No editor nano, cole ou escreva o conteúdo usando o [modelo de evidência](modelos/EVIDENCIA.md). Para copiar do terminal Girus, selecione a saída e use a função de copiar do terminal/navegador; cole no nano com Ctrl+Shift+V (ou botão direito, conforme o terminal). Para salvar no nano: Ctrl+O, Enter; para sair: Ctrl+X. Confira com `cat evidencias/M2.md`. Troque M2 por M1, M3 etc. em cada aula. O modelo inclui um exemplo de estrutura com campos a preencher, não resultados prontos.
 
-Se usar imagens, salve somente as necessárias e sanitizadas em `evidencias/` (por exemplo, `evidencias/M2-container.png`), cite o arquivo no Markdown e confira se foi versionado. Use o navegador/Explorador do Windows para copiar a imagem ao WSL pelo caminho da sua distro em `\\wsl.localhost\`. Não inclua tokens, kubeconfig, state, planos, dados pessoais ou segredos. Não cole saídas que você não obteve. Registre também falhas, hipóteses e correções.
+Se usar imagens, salve somente as necessárias e sanitizadas em `evidencias/` (por exemplo, `evidencias/M2-container.png`), cite o arquivo no Markdown e confira se foi versionado. Para encontrar a pasta no Explorador do Windows, execute `explorer.exe .` no WSL, estando em ~/devops-status/evidencias; copie a imagem para essa pasta. Não inclua tokens, kubeconfig, state, planos, dados pessoais ou segredos. Não cole saídas que você não obteve. Registre também falhas, hipóteses e correções.
 
 ### 3.4 Envie a branch e abra o PR
 
 No WSL, após concluir ou registrar pendências:
 
 ```bash
-cd ~/devops-status
-git status
-git diff
+cd ~/devops-status && git status && git remote -v
+```
+
+Confirme que está na branch do marco (não na main) e que origin aponta para sua conta. Execute o bloco seguinte somente depois de conferir:
+
+```bash
+git --no-pager diff
 git add .
 git diff --cached --stat
-git diff --cached
+git --no-pager diff --cached
 ```
 
 Confira se só aparecem os arquivos do seu marco. Não adicione segredos nem artefatos locais proibidos; se algo indevido foi preparado, retire-o do staging com `git restore --staged CAMINHO` (substitua CAMINHO pelo arquivo), sem apagar o trabalho. Em seguida, use uma mensagem que descreva sua mudança. Exemplo para M2:
 
 ```bash
-git commit -m "feat: conclui atividades do M2"
-git push -u origin HEAD
+git commit -m "feat: conclui atividades do M2" && git push -u origin HEAD
 ```
 
 Se estiver incompleto, use uma mensagem verdadeira, como "docs: registra pendencias do M2". O push envia a branch atual para seu GitHub. No navegador, abra **seu repositório**:
@@ -195,16 +208,25 @@ Se estiver incompleto, use uma mensagem verdadeira, como "docs: registra pendenc
 2. Base: main, no seu repositório. Compare: a branch do marco (ex.: marco/m2). Não selecione o repositório do professor como base.
 3. Confira os arquivos e mudanças; preencha o título (ex.: M2 — Linux e Docker) e a descrição conforme [modelo de PR](modelos/PR.md).
 4. Clique em Create pull request. Copie o link do PR. Um PR é uma solicitação para integrar mudanças; não é ainda um merge.
-5. Solicite revisão conforme a orientação do professor. Se for outro aluno, ele precisa de acesso ao repositório; não invente revisão ou aprovação. Se não houver revisor definido, deixe o PR aberto e registre a pendência.
+5. Antes de integrar, copie a URL do PR para o arquivo de evidência, salve, faça novo commit e push na mesma branch. Em seguida, solicite revisão na área Reviewers do PR, conforme a orientação do professor. Se for outro aluno, ele precisa de acesso ao repositório; não invente revisão ou aprovação. Se não houver revisor definido, deixe o PR aberto e registre a pendência.
 6. Após revisão e verificações aplicáveis, clique em Merge pull request (ou opção de merge autorizada) e confirme. Não mergeie uma atividade com CI falhando; M4 exige primeiro registrar a falha e depois corrigir. Se não concluiu, mantenha a pendência explícita.
 7. Confira no navegador que a main contém os arquivos e a evidência do marco. A palavra Merged confirma a integração.
 
 ### 3.5 Evidências que surgem depois de abrir ou mergear o PR
 
 - Antes de abrir o PR, registre o commit e as evidências disponíveis no arquivo. Deixe o campo de URL do PR/resultado posterior como pendente; nunca invente links.
-- M1: depois de abrir o PR, adicione o link real no arquivo e faça novo commit/push na mesma branch, ainda aberta. Após o merge, registre a confirmação em comentário no PR.
+- M1: use o histórico real da sua branch, por exemplo, obtido com `git --no-pager log --oneline --graph --all`, depois do primeiro commit de alteração do README. Adicione o link do PR ao arquivo, faça novo commit/push na mesma branch e, após o merge, registre a confirmação em comentário no PR.
 - M4: mantenha o mesmo PR aberto durante os runs vermelho e verde. Registre os links reais em evidencias/M4.md, faça commit e push, confira que o CI final está verde e só então integre.
 - M5: o deploy ocorre após o merge. Registre a URL e o run no comentário do PR já integrado; depois atualize evidencias/M5.md em uma branch de documentação e abra um PR complementar. O mesmo vale para outros resultados pós-merge que não couberam no arquivo. Trata-se de completar a evidência do mesmo marco, não de uma nova atividade ou nota. Nunca altere diretamente a main para burlar o fluxo.
+Para o complemento pós-merge do M5, depois de confirmar que o PR principal foi integrado e que não há alterações locais pendentes, execute no WSL:
+
+```bash
+cd ~/devops-status && git switch main && git pull --ff-only origin main && git switch -c docs/evidencia-m5
+nano evidencias/M5.md
+```
+
+Preencha somente os resultados reais do deploy. Salve e siga o passo 3.4 para commit, push e PR complementar. O link da execução que demonstrou o marco continua válido mesmo que a atualização documental dispare outra execução.
+
 - Mantenha a referência ao PR principal no arquivo. Se a revisão ainda não tiver ocorrido, o marco está pendente, não aprovado.
 
 ### 3.6 Quando considerar o marco entregue
@@ -248,4 +270,4 @@ A demonstração final confirma autoria e compreensão: mostre o projeto, reprod
 
 ## 6. Já fez as primeiras aulas antes de receber este guia?
 
-Não invente evidências antigas. Se você ainda tem as saídas reais, registre-as com a data correta. Se perdeu a sessão Girus, reproduza apenas as operações necessárias em ambiente autorizado e registre a nova execução. Se o seu projeto ainda não existe, comece pelo passo 2; se já existe, retome pelo passo 3. Não copie o starter novamente por cima de seus arquivos. Registre o que está incompleto para o professor acompanhar.
+Não invente evidências antigas. Se você ainda tem as saídas reais, registre-as com a data correta. Se perdeu a sessão Girus, reproduza apenas as operações necessárias em ambiente autorizado e registre a nova execução. Se o seu projeto ainda não existe, comece pelo passo 2; se já existe, retome pelo passo 3. Não copie o starter novamente por cima de seus arquivos. Se já alterou arquivos dentro do clone do professor, preserve essa pasta, crie seu projeto separado e transfira apenas os arquivos de sua autoria e suas evidências, sem copiar a pasta .git do curso. Se o trabalho estiver em um lab ainda aberto, copie o conteúdo não sensível para os arquivos correspondentes no WSL antes de sair. Se já fez push para seu próprio GitHub, clone/retome esse repositório em vez de reinicializar. Registre o que está incompleto para o professor acompanhar.
