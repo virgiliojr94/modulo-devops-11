@@ -2,6 +2,15 @@
 
 [Slides de referência](https://drive.google.com/open?id=1udPpNUx-rFdobWUUUtHpZcg7fIHMfPzb) · [Voltar à trilha](../README.md)
 
+## Entrega desta aula — M6
+**Primeiro:** [siga o guia único de entrega](../ENTREGA.md). Seu trabalho fica no seu repositório GitHub, não no clone do curso.
+
+- **Onde trabalhar:** No Girus: pratique Terraform; no WSL: implemente/teste os arquivos do seu projeto com Terraform >= 1.4. Sem credenciais cloud.
+- **Lab:** iteam-terraform-local.
+- **O que entregar:** infra/main.tf, variables.tf, outputs.tf e lockfile se gerado.
+- **Evidência:** evidencias/M6.md — fmt, validate, plan, apply, no-op, destroy e ausência de recursos no state; sem enviar state/plano.
+- **Como enviar:** siga os passos 3.3 a 3.6 do guia (evidência → commit → push → PR → revisão → merge → confirmação). Capture as saídas durante a prática, antes da verificação final do Girus.
+
 ## Você já deve saber
 Concluir ou registrar as pendências dos marcos anteriores.
 
@@ -21,7 +30,7 @@ IaC, HCL, providers e resources, state, init/plan/apply/destroy, drift.
 ## Critério de pronto
 HCL válido, plano revisado, apply, segundo plan sem mudanças e destroy comprovado, sem artefatos proibidos.
 
-Registre o marco M6 em `evidencias/M6.md` no seu repositório, abra PR com o [modelo](../modelos/PR.md) e faça push antes de encerrar o Girus.
+Use o bloco Entrega desta aula e o [guia de entrega](../ENTREGA.md) para salvar a evidência no projeto próprio e enviar o PR.
 
 ## Se você travou
 Se a imagem do Girus tiver Terraform anterior a 1.4, professor deve homologar versão compatível antes da aula; não substitua por credenciais reais.

@@ -3,7 +3,7 @@
 Você recebeu uma aplicação estática simples que apresenta a disponibilidade de serviços fictícios. Ela funciona, possui testes e build, mas ainda não foi preparada para entrega automatizada. A missão é torná-la reproduzível, versionada e operável. Não é necessário criar funcionalidades de React: My Daily Habits é a demonstração em React/Vite, e esta aplicação independente usa JavaScript e Node nativo para reduzir dependências. Os comandos npm são equivalentes.
 
 ## Começar
-Crie um repositório vazio no GitHub, por exemplo `devops-status-SEUNOME` (visibilidade conforme o professor; Pages gratuito normalmente exige repositório público). Clone o repositório do curso no Girus e copie apenas a pasta `starter` para uma pasta nova. Consulte [starter/README.md](starter/README.md). Não copie o `.git` do curso nem os workflows de exemplo do My Daily Habits.
+Siga [ENTREGA.md — passo a passo](ENTREGA.md). Crie um repositório vazio na sua própria conta GitHub e copie somente o conteúdo de starter/ para uma pasta independente no Ubuntu/WSL (por exemplo, ~/devops-status). O clone do curso é apenas material de consulta. Não faça fork nem envie suas atividades ao repositório do professor. Os labs Girus são efêmeros; registre seus resultados no projeto próprio antes de sair. Visibilidade conforme o professor; Pages gratuito normalmente exige repositório público. Não copie o .git do curso nem os workflows do exemplo My Daily Habits.
 
 ## Marcos obrigatórios
 | Marco | Aula | Produto verificável |
@@ -25,7 +25,7 @@ Crie um repositório vazio no GitHub, por exemplo `devops-status-SEUNOME` (visib
 - Kubernetes tem teoria e prática definitiva no Girus (`kubernetes-fundamentos` + `iteam-kubernetes`: Deployment Nginx, Service, HTTP 200, scaling 2→4, self-healing e limpeza). O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério de não adotar orquestração onde não é necessária.
 - Logs HTTP e estatísticas de containers serão suficientes para a prática introdutória de observabilidade; traces distribuídos serão discutidos conceitualmente, não simulados como se fossem reais.
 - Evidências em `evidencias/` devem conter data, comando, saída relevante e explicação breve. Nunca inclua segredos, state, arquivos de plano ou dados pessoais.
-- Cada marco deve ter commits compreensíveis, PR com descrição e link de evidência. Ver [ENTREGA.md](ENTREGA.md).
+- Cada marco deve ter commits compreensíveis, PR principal com descrição e link de evidência; resultados pós-merge podem exigir PR complementar de documentação. Ver [ENTREGA.md](ENTREGA.md).
 
 ## Critério de encerramento
 Mostre seu site, seu PR vermelho e verde, a execução do container e a evidência de diagnóstico. Reproduza um comando escolhido pelo professor e explique o que mudou. A qualidade da aparência não é critério. Não envie um gabarito ou só prints: o código e a execução são essenciais.

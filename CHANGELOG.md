@@ -1,6 +1,7 @@
 # Changelog
 
 ## Não lançado
+- Consolidado o fluxo de entrega e evidências para iniciantes (Issue #11): repositório pessoal separado no WSL, GitHub, captura de evidências, PR e retomada por marco; alinhados roteiros e documentação à v1.2.2. Sem alterações de currículo, rubrica, setup, laboratórios ou código avaliativo.
 - Protocolo público de tutoria socrática no starter, adaptadores de agentes e casos de avaliação comportamental (Issue #9); homologação multiplataforma pendente. Sem alterações nos laboratórios ou no código avaliativo.
 
 ## 1.2.2 — 2026-12-08

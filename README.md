@@ -4,6 +4,9 @@ Professor: Esp. Virgílio do Rego Monteiro Borges Junior
 
 Neste módulo, você levará uma aplicação do código versionado ao build, teste, entrega e operação. O foco é o processo de engenharia, não a aparência da aplicação.
 
+## Comece aqui — alunos
+**[Como fazer e entregar as atividades (passo a passo)](ENTREGA.md).** Leia este guia antes da primeira entrega. Este repositório é o material do professor: você vai criar um repositório na sua própria conta e copiar apenas o starter. Os laboratórios Girus são treino, não enviam a entrega automaticamente.
+
 ## Como funciona
 - **Slides:** conceitos e exemplos discutidos em aula.
 - **[Girus](GIRUS.md):** terminal e laboratórios práticos. GitHub Actions e Pages são serviços externos acessados pelo navegador e pela rede; não são executados pelo Girus.
@@ -28,21 +31,22 @@ Proposta de 32 horas para oito aulas; a carga horária oficial será confirmada 
 A Aula 07 é definitiva, com 70 minutos de teoria, 10 minutos de preparação e 160 minutos de prática guiada de Kubernetes no Girus. O projeto Painel de Status continua sem deploy obrigatório em Kubernetes, preservando o critério arquitetural de quando não adotar orquestração.
 
 ## Quick Start (alunos)
-Com o **Docker** em execução (Linux, macOS ou Windows via WSL2) e uma conta no GitHub:
+No Windows, abra o Docker Desktop, abra o PowerShell e entre no Ubuntu/WSL2 (veja [passo 2 do guia](ENTREGA.md#2-preparação-única--antes-do-m1)). Execute os comandos abaixo no Ubuntu, não no PowerShell nem no terminal do Girus. Se já clonou o curso, não clone novamente. Em Linux/macOS, use o terminal local.
 
 ```bash
+cd ~
 git clone https://github.com/virgiliojr94/modulo-devops-11.git
 cd modulo-devops-11
 ./setup.sh
 ```
 
-O script [setup.sh](setup.sh) (referência de compatibilidade: **Girus CLI `v0.6.1`**, sem atualizar automaticamente instalações existentes) verifica sistema operacional, arquitetura e pré-requisitos, pede autorização antes de baixar o instalador oficial do Girus quando ausente, cria (`--skip-port-forward`) ou reutiliza o cluster local dedicado (`kind-girus`) preservando o contexto original do `kubectl`, importa os seis laboratórios do módulo, configura acesso local restrito a `127.0.0.1` (`http://127.0.0.1:8000` e `http://127.0.0.1:8080`, abortando caso detecte exposição preexistente em `0.0.0.0`) e só conclui após validar a API, o proxy `/api/` da interface web e os seis laboratórios carregados. A opção `./setup.sh --yes` dispensa apenas a confirmação do próprio `setup.sh` (na primeira instalação do Girus, o instalador oficial upstream requer terminal interativo e `sudo`).
+O [setup.sh](setup.sh) prepara o Girus v0.6.1, os dois clusters locais e os 11 laboratórios, com acesso em http://localhost:8000. Veja [GIRUS.md](GIRUS.md) para detalhes e solução de problemas. Depois da instalação, siga [ENTREGA.md](ENTREGA.md) para criar o seu projeto separado.
 
 ## Antes da primeira aula
-Execute o Quick Start acima (ou siga o passo a passo manual em [GIRUS.md](GIRUS.md)) no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios podem ser descartáveis: envie seu progresso para o GitHub antes de encerrar cada sessão.
+Execute o Quick Start acima (ou siga o passo a passo manual em [GIRUS.md](GIRUS.md)) no computador pessoal ou no laboratório autorizado e crie uma conta GitHub. Não utilize contas cloud pagas, credenciais institucionais ou dados reais. Os laboratórios são descartáveis: copie os resultados reais para o seu projeto persistente no WSL antes de encerrar cada sessão.
 
 ## Como entregar
-Um único repositório por aluno ou dupla, conforme orientação em sala. Um PR por marco, commits explicativos e evidências reproduzíveis. Veja [ENTREGA.md](ENTREGA.md) e [RUBRICA.md](RUBRICA.md). Entrega parcial conta. Datas e modalidade individual/dupla serão definidas pelo professor.
+Um único repositório próprio por aluno ou dupla, conforme orientação em sala. Cada marco tem arquivos, evidências e um PR principal. O [guia de entrega](ENTREGA.md) explica cada clique e comando, inclusive registros pós-merge. A [rubrica](RUBRICA.md) define a nota. Entrega parcial conta; canal, datas e modalidade são definidos pelo professor.
 
 ## Para o professor
 [Guia de preparação](PROFESSOR.md) · [Mapa de fidelidade](FONTES.md) · [Laboratórios próprios](girus/README.md) · [Validação local](scripts/README.md).
