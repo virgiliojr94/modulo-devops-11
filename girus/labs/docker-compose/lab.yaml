@@ -3,6 +3,7 @@
 # Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
 # Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
 # Modificação local (2026-12-08): adequação ao parser LabWorkspace.tsx:renderStep, inclusão do comando copiável de criação do docker-compose.yaml sem o campo obsoleto version:, fixação das tags nginx:1.27.4-alpine e redis:7.4-alpine, adição de verificação multi-container com redis-cli, remoção de backticks em title de tip e adição de evidência de execução antes do down na Tarefa 3 (v1.2.2).
+# Modificação local (2026-12-14): decomposição pedagógica das instruções de prática, mantendo os validadores.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,13 +23,19 @@ data:
       - name: "Criando um Arquivo docker-compose.yaml"
         description: "Defina serviços, portas, bind mounts e rede customizada em um arquivo docker-compose.yaml válido e livre de campos obsoletos."
         steps:
+          - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
           - "**O que é Docker Compose:** o **Docker Compose** permite declarar múltiplos containers, redes e volumes em um único arquivo YAML e orquestrar todo o ciclo de vida com comandos simples."
           - "**Criando o arquivo docker-compose.yaml:** grave em <code>~/docker-compose.yaml</code> a definição dos serviços <code>webapp</code> (<code>nginx:1.27.4-alpine</code> na porta <code>8080:80</code> com bind mount de <code>./html</code>) e <code>redis</code> (<code>redis:7.4-alpine</code>), ambos conectados à rede <code>app-net</code> (sem o campo obsoleto <code>version:</code>)."
-          - '`printf ''services:\n  webapp:\n    image: nginx:1.27.4-alpine\n    ports:\n      - "8080:80"\n    volumes:\n      - ./html:/usr/share/nginx/html:ro\n    networks:\n      - app-net\n\n  redis:\n    image: redis:7.4-alpine\n    networks:\n      - app-net\n\nnetworks:\n  app-net:\n    driver: bridge\n'' > ~/docker-compose.yaml && cat ~/docker-compose.yaml`'
+          - "**Leia o YAML antes de criar o arquivo:** <code>services:</code> declara webapp e redis; <code>ports:</code> publica a porta; <code>volumes:</code> monta ./html; <code>networks:</code> conecta os serviços. O próximo comando apenas grava o arquivo com indentação correta, como preparação. Se houver editor, você pode escrevê-lo linha a linha; confira com cat."
+          - "`printf 'services:\\n  webapp:\\n    image: nginx:1.27.4-alpine\\n    ports:\\n      - \"8080:80\"\\n    volumes:\\n      - ./html:/usr/share/nginx/html:ro\\n    networks:\\n      - app-net\\n\\n  redis:\\n    image: redis:7.4-alpine\\n    networks:\\n      - app-net\\n\\nnetworks:\\n  app-net:\\n    driver: bridge\\n' > ~/docker-compose.yaml`"
+          - "`cat ~/docker-compose.yaml`"
           - "**Criando a página HTML servida pelo Nginx:** crie o diretório <code>&#126;/html</code> e o arquivo <code>&#126;/html/index.html</code> que será montado em modo somente leitura (<code>:ro</code>)."
-          - '`mkdir -p ~/html && printf ''<h1>Bem-vindo ao Docker Compose!</h1>\n'' > ~/html/index.html && cat ~/html/index.html`'
+          - "`mkdir -p ~/html`"
+          - "`printf '<h1>Bem-vindo ao Docker Compose!</h1>\\n' > ~/html/index.html`"
+          - "`cat ~/html/index.html`"
           - "**Validando a sintaxe do Compose:** execute <code>docker compose config</code> na pasta home para conferir a configuração resolvida e confirmar ausência de avisos ou erros."
-          - '`cd ~ && docker compose config`'
+          - "`cd ~`"
+          - "`docker compose config`"
         tips:
           - type: "info"
             title: "Estrutura do arquivo Compose"
@@ -52,16 +59,19 @@ data:
       - name: "Executando a Aplicação com Compose"
         description: "Suba a stack multi-container com docker compose up, inspecione status e logs e valide a resposta tanto do Nginx quanto do Redis."
         steps:
+          - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
           - "**Iniciando a aplicação em background:** execute <code>docker compose up -d</code> para criar a rede <code>app-net</code>, baixar as imagens necessárias e iniciar os serviços <code>webapp</code> e <code>redis</code>."
-          - '`cd ~ && docker compose up -d`'
+          - "`cd ~`"
+          - "`docker compose up -d`"
           - "**Verificando os serviços em execução:** liste os containers gerenciados pelo projeto Compose."
-          - '`cd ~ && docker compose ps`'
+          - "`docker compose ps`"
           - "**Consultando logs do serviço web:** visualize os logs iniciais do container <code>webapp</code>."
-          - '`cd ~ && docker compose logs webapp`'
+          - "`docker compose logs webapp`"
           - "**Testando o servidor web via HTTP:** aguarde 1 segundo e consulte <code>http://localhost:8080</code> (saída esperada: <code>&lt;h1&gt;Bem-vindo ao Docker Compose!&lt;/h1&gt;</code>)."
-          - '`sleep 1 && curl -fsS http://localhost:8080`'
+          - "`sleep 1`"
+          - "`curl -fsS http://localhost:8080`"
           - "**Testando o serviço Redis na stack:** execute <code>redis-cli ping</code> dentro do serviço <code>redis</code> usando a flag <code>-T</code> (sem TTY) e confirme a resposta <code>PONG</code>."
-          - '`cd ~ && docker compose exec -T redis redis-cli ping`'
+          - "`docker compose exec -T redis redis-cli ping`"
         tips:
           - type: "tip"
             title: "Comandos up e down do Compose"
@@ -84,14 +94,20 @@ data:
       - name: "Parando e Removendo a Aplicação"
         description: "Pratique stop, start, down --volumes e a remoção final dos arquivos de configuração criados para o laboratório."
         steps:
+          - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
           - "**Parando os serviços sem removê-los:** execute <code>docker compose stop</code> para enviar <code>SIGTERM</code> aos containers preservando seu estado, e confirme o status parado com <code>docker compose ps -a</code>."
-          - '`cd ~ && docker compose stop && docker compose ps -a`'
+          - "`cd ~`"
+          - "`docker compose stop`"
+          - "`docker compose ps -a`"
           - "**Reiniciando containers existentes e registrando evidência:** execute <code>docker compose start</code> para religar os containers sem recriá-los e grave o estado em <code>/tmp/docker-compose-evidencia.txt</code>."
-          - '`cd ~ && docker compose start && docker compose ps --format "{{.Service}}={{.State}}" | tee /tmp/docker-compose-evidencia.txt`'
+          - "`docker compose start`"
+          - "`docker compose ps --format \"{{.Service}}={{.State}}\" | tee /tmp/docker-compose-evidencia.txt`"
           - "**Parando e removendo containers, rede e volumes:** execute <code>docker compose down --volumes</code> e confirme com <code>docker compose ps -a</code> que nenhum container permanece."
-          - '`cd ~ && docker compose down --volumes && docker compose ps -a`'
+          - "`docker compose down --volumes`"
+          - "`docker compose ps -a`"
           - "**Removendo os arquivos do projeto:** exclua <code>&#126;/docker-compose.yaml</code> e o diretório <code>&#126;/html</code> ao encerrar a prática."
-          - '`cd ~ && rm -f docker-compose.yaml && rm -rf html`'
+          - "`rm -f docker-compose.yaml`"
+          - "`rm -rf html`"
         tips:
           - type: "warning"
             title: "Cuidado com docker compose down --volumes"

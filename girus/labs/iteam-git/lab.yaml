@@ -17,19 +17,27 @@ data:
     - name: Commit inicial
       description: Inicie um repositório Git local isolado, configure a identidade do autor e registre o primeiro commit na branch main.
       steps:
+        - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
       - '**Objetivo e contexto:** nesta tarefa você cria um repositório Git descartável em <code>/tmp/iteam-git</code> para praticar o ciclo básico de versionamento local (<code>init</code>, <code>add</code> e <code>commit</code>) sem precisar de credenciais remotas.'
       - '**Passo 1 — Conferir pré-requisito (Git):** verifique se a ferramenta <code>git</code> está disponível no terminal do laboratório (saída esperada: versão instalada, como <code>git version 2.x.x</code>).'
       - '`git --version`'
       - '**Passo 2 — Preparar repositório limpo:** remova eventuais resíduos de tentativas anteriores em <code>/tmp/iteam-git</code>, crie o diretório novamente e inicialize o repositório diretamente na branch <code>main</code> com <code>git init -b main</code> (saída esperada: <code>Initialized empty Git repository in /tmp/iteam-git/.git/</code>).'
-      - '`rm -rf /tmp/iteam-git && mkdir -p /tmp/iteam-git && cd /tmp/iteam-git && git init -b main`'
+      - "`rm -rf /tmp/iteam-git`"
+      - "`mkdir -p /tmp/iteam-git`"
+      - "`cd /tmp/iteam-git`"
+      - "`git init -b main`"
       - '**Passo 3 — Configurar identidade local:** defina <code>user.name</code> e <code>user.email</code> fictícios apenas neste repositório local, garantindo que o <code>git commit</code> funcione sem exigir credenciais reais.'
-      - '`cd /tmp/iteam-git && git config user.name "Aluno Lab" && git config user.email aluno@example.invalid`'
+      - "`git config user.name \"Aluno Lab\"`"
+      - "`git config user.email aluno@example.invalid`"
       - '**Passo 4 — Criar o arquivo inicial:** crie o arquivo <code>README.md</code> dentro de <code>/tmp/iteam-git</code> contendo um título Markdown inicial.'
-      - '`cd /tmp/iteam-git && printf ''# ITEAM DevOps\n'' > README.md`'
+      - "`echo '# ITEAM DevOps' > README.md`"
       - '**Passo 5 — Adicionar e registrar o commit inicial:** envie <code>README.md</code> para a área de preparação (staging) com <code>git add</code> e registre o primeiro commit na branch <code>main</code> (saída esperada: resumo com <code>[main (root-commit) ...] docs: adiciona README inicial</code>).'
-      - '`cd /tmp/iteam-git && git add README.md && git commit -m "docs: adiciona README inicial"`'
+      - "**Preveja:** git add prepara o arquivo; ainda não cria um commit."
+      - "`git add README.md`"
+      - "`git commit -m \"docs: adiciona README inicial\"`"
       - '**Passo 6 — Conferir status e histórico sem paginador:** confirme que a árvore está limpa (<code>nothing to commit, working tree clean</code>) e liste o histórico usando <code>--no-pager</code> para imprimir direto no terminal sem abrir o paginador interativo <code>less</code> (caso rode <code>git log</code> sem essa opção e apareça <code>(END)</code>, pressione <code>q</code> para sair).'
-      - '`cd /tmp/iteam-git && git status && git --no-pager log --oneline`'
+      - "`git status`"
+      - "`git --no-pager log --oneline`"
       tips:
       - type: info
         title: Por que configurar identidade local sem usar --global
@@ -49,15 +57,20 @@ data:
     - name: Branch e merge
       description: Crie uma branch de trabalho, registre uma alteração isolada e integre na main com merge commit antes da limpeza final.
       steps:
+        - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
       - '**Objetivo e pré-requisito:** nesta tarefa você isola uma nova alteração na branch <code>feature/documentacao</code> e a integra de volta na <code>main</code> preservando o histórico de junção. Pré-requisito: o repositório <code>/tmp/iteam-git</code> criado e com o commit inicial da tarefa anterior.'
       - '**Passo 1 — Criar a branch de trabalho:** acesse <code>/tmp/iteam-git</code> e crie a branch <code>feature/documentacao</code> a partir de <code>main</code> (saída esperada: <code>Switched to a new branch ''feature/documentacao''</code>).'
-      - '`cd /tmp/iteam-git && git checkout -b feature/documentacao`'
+      - "`cd /tmp/iteam-git`"
+      - "`git checkout -b feature/documentacao`"
       - '**Passo 2 — Alterar e commitar na branch:** adicione uma nova linha ao <code>README.md</code>, prepare o arquivo e registre o commit dentro da branch <code>feature/documentacao</code>.'
-      - '`cd /tmp/iteam-git && printf ''Laboratorio de versionamento e integracao continua.\n'' >> README.md && git add README.md && git commit -m "docs: detalha objetivo no README"`'
+      - "`echo 'Laboratorio de versionamento e integracao continua.' >> README.md`"
+      - "`git add README.md`"
+      - "`git commit -m \"docs: detalha objetivo no README\"`"
       - '**Passo 3 — Voltar à main e fazer merge sem fast-forward:** retorne à branch <code>main</code> e integre <code>feature/documentacao</code> usando <code>--no-ff</code> com mensagem explícita via <code>-m</code> (saída esperada: <code>Merge made by...</code>; isso força um merge commit sem abrir o editor interativo <code>vi</code>).'
-      - '`cd /tmp/iteam-git && git checkout main && git merge --no-ff feature/documentacao -m "merge: integra feature/documentacao em main"`'
+      - "`git checkout main`"
+      - "`git merge --no-ff feature/documentacao -m \"merge: integra feature/documentacao em main\"`"
       - '**Passo 4 — Visualizar o grafo de commits sem paginador:** inspecione o histórico em grafo usando <code>--no-pager</code> para exibir tudo diretamente no terminal sem abrir o paginador (sem essa opção, pressione <code>q</code> ao ver <code>(END)</code>). Confirme os dois commits pais do merge commit e a presença das duas branches.'
-      - '`cd /tmp/iteam-git && git --no-pager log --oneline --graph --all`'
+      - "`git --no-pager log --oneline --graph --all`"
       - '**Atenção — mantenha a branch antes de validar:** não apague a branch <code>feature/documentacao</code> nem remova <code>/tmp/iteam-git</code> antes de clicar em validar a tarefa, pois a verificação automática confirma que ela existe e é ancestral de <code>main</code>. Em projetos reais no GitHub, em vez de rodar <code>git merge</code> direto na <code>main</code> local, você envia a branch com <code>git push</code> e abre um **Pull Request (PR)** para revisão de código e execução das verificações de CI antes da integração.'
       tips:
       - type: info
