@@ -2,6 +2,9 @@
 
 Você não precisa entregar nada no repositório do professor. A entrega é o link do **seu próprio repositório GitHub**, contendo o projeto Painel de Status, os arquivos que você criou e as evidências M1 a M8. Este guia ensina a entrega; os roteiros das aulas ensinam o que construir.
 
+## Como executar os comandos
+Use o mesmo terminal e execute uma linha por vez. Leia a saída e só prossiga após confirmar o resultado. Se um comando falhar, investigue antes de digitar o próximo. Consulte o [padrão pedagógico](PADRAO-PEDAGOGICO.md).
+
 ## Resumo em 5 passos
 1. Abra o Girus e pratique o laboratório da aula.
 2. Crie **uma única vez** seu repositório GitHub, conforme o passo 2, e mantenha o projeto em ~/devops-status.
@@ -88,12 +91,14 @@ Siga as instruções da tela de login (copie o código temporário somente para 
 Se ainda não criou seu projeto local, execute **uma única vez**:
 
 ```bash
-cd ~ && mkdir devops-status && \
-  cp -a ~/modulo-devops-11/starter/. ~/devops-status/ && \
-  cd ~/devops-status && git init -b main
+cd ~
+mkdir devops-status
+cp -a ~/modulo-devops-11/starter/. ~/devops-status/
+cd ~/devops-status
+git init -b main
 ```
 
-Se mkdir informar que a pasta já existe, pare: não copie o starter novamente sobre o seu trabalho. Use o projeto que já criou. Se você já iniciou um repositório pessoal com outro nome, mantenha-o e use seu caminho e URL reais ao longo deste guia; não crie outro.
+Execute cada linha separadamente. Se mkdir informar que a pasta já existe, pare antes de copiar: não copie o starter novamente sobre o seu trabalho. Use o projeto que já criou. Se você já iniciou um repositório pessoal com outro nome, mantenha-o e use seu caminho e URL reais ao longo deste guia; não crie outro.
 
 Configure a identidade dos commits. Substitua os exemplos por seu nome e e-mail associado ao GitHub (pode usar o e-mail noreply disponibilizado nas configurações da sua conta):
 
@@ -102,13 +107,17 @@ git config user.name "Seu Nome"
 git config user.email "SEU-EMAIL-DO-GITHUB"
 ```
 
-Conecte a pasta ao seu repositório remoto vazio (o comando abaixo usa automaticamente o usuário autenticado; ajuste a URL se escolheu outro nome de repositório):
+Conecte a pasta ao seu repositório remoto vazio, identificando a conta autenticada e usando a URL real do seu repositório:
 
 ```bash
-ALUNO=$(gh api user --jq .login) && \
-  test -n "$ALUNO" && \
-  git remote add origin "https://github.com/$ALUNO/devops-status.git" && \
-  git remote -v
+gh api user --jq .login
+```
+
+Leia o seu usuário GitHub. No navegador, copie a URL HTTPS do repositório próprio recém-criado. No comando abaixo, substitua SEU-USUARIO pelo nome que você acabou de conferir (ou cole a URL real copiada do GitHub). Não digite o exemplo literalmente.
+
+```bash
+git remote add origin https://github.com/SEU-USUARIO/devops-status.git
+git remote -v
 ```
 
 Confira: a URL precisa mostrar **seu usuário**, não `virgiliojr94/modulo-devops-11`. Se origin já existir, não o substitua às cegas; verifique se está correto antes de continuar. Agora registre o projeto inicial:
@@ -122,7 +131,8 @@ git diff --cached --stat
 Se a lista estiver correta, conclua:
 
 ```bash
-git commit -m "chore: adiciona projeto inicial" && git push -u origin main
+git commit -m "chore: adiciona projeto inicial"
+git push -u origin main
 ```
 
 Abra o **seu** repositório no navegador e atualize a página. Você deve ver README.md, src/, scripts/, test/, package.json e AGENTS.md. Se aparecer apenas a página de repositório vazio, o push ainda não foi concluído. Em caso de erro, leia a mensagem e confirme `gh auth status` e `git remote -v`. Não tente enviar ao repositório do professor.
@@ -136,7 +146,9 @@ Abra o **seu** repositório no navegador e atualize a página. Você deve ver RE
 No Ubuntu/WSL, a partir da segunda sessão (ou logo após o primeiro push):
 
 ```bash
-cd ~/devops-status && git status && git remote -v
+cd ~/devops-status
+git status
+git remote -v
 ```
 
 Se houver alterações não salvas ou PR anterior pendente, termine ou registre essa pendência antes de trocar de branch. Nunca descarte alterações para forçar a atualização.
@@ -144,7 +156,8 @@ Se houver alterações não salvas ou PR anterior pendente, termine ou registre 
 Se o marco anterior estiver integrado e o status estiver limpo:
 
 ```bash
-git switch main && git pull --ff-only origin main
+git switch main
+git pull --ff-only origin main
 ```
 
 Crie uma branch (linha de trabalho separada da main) para o marco atual. Para M1, use `git switch -c docs/objetivo`. Para M2, por exemplo:
@@ -172,7 +185,9 @@ Evidência é um registro verificável do que você fez: comando executado, saí
 No Ubuntu/WSL, na sua branch, por exemplo para M2:
 
 ```bash
-cd ~/devops-status && mkdir -p evidencias && nano evidencias/M2.md
+cd ~/devops-status
+mkdir -p evidencias
+nano evidencias/M2.md
 ```
 
 No editor nano, cole ou escreva o conteúdo usando o [modelo de evidência](modelos/EVIDENCIA.md). Para copiar do terminal Girus, selecione a saída e use a função de copiar do terminal/navegador; cole no nano com Ctrl+Shift+V (ou botão direito, conforme o terminal). Para salvar no nano: Ctrl+O, Enter; para sair: Ctrl+X. Confira com `cat evidencias/M2.md`. Troque M2 por M1, M3 etc. em cada aula. O modelo inclui um exemplo de estrutura com campos a preencher, não resultados prontos.
@@ -184,7 +199,9 @@ Se usar imagens, salve somente as necessárias e sanitizadas em `evidencias/` (p
 No WSL, após concluir ou registrar pendências:
 
 ```bash
-cd ~/devops-status && git status && git remote -v
+cd ~/devops-status
+git status
+git remote -v
 ```
 
 Confirme que está na branch do marco (não na main) e que origin aponta para sua conta. Execute o bloco seguinte somente depois de conferir:
@@ -199,7 +216,8 @@ git --no-pager diff --cached
 Confira se só aparecem os arquivos do seu marco. Não adicione segredos nem artefatos locais proibidos; se algo indevido foi preparado, retire-o do staging com `git restore --staged CAMINHO` (substitua CAMINHO pelo arquivo), sem apagar o trabalho. Em seguida, use uma mensagem que descreva sua mudança. Exemplo para M2:
 
 ```bash
-git commit -m "feat: conclui atividades do M2" && git push -u origin HEAD
+git commit -m "feat: conclui atividades do M2"
+git push -u origin HEAD
 ```
 
 Se estiver incompleto, use uma mensagem verdadeira, como "docs: registra pendencias do M2". O push envia a branch atual para seu GitHub. No navegador, abra **seu repositório**:
@@ -221,7 +239,10 @@ Se estiver incompleto, use uma mensagem verdadeira, como "docs: registra pendenc
 Para o complemento pós-merge do M5, depois de confirmar que o PR principal foi integrado e que não há alterações locais pendentes, execute no WSL:
 
 ```bash
-cd ~/devops-status && git switch main && git pull --ff-only origin main && git switch -c docs/evidencia-m5
+cd ~/devops-status
+git switch main
+git pull --ff-only origin main
+git switch -c docs/evidencia-m5
 nano evidencias/M5.md
 ```
 

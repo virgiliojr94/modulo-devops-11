@@ -2,6 +2,9 @@
 
 Documentação oficial ativa: [portal](https://girus.io/), [CLI e plataforma](https://github.com/badtuxx/girus-cli), [catálogo padrão (`girus-labs`)](https://github.com/badtuxx/girus-labs).
 
+## Como usar os passos de um lab
+Execute cada comando em um mesmo terminal, um por vez. Confira a saída, explique o que mudou e só avance após entender. Os passos de apoio técnico não são conteúdo a decorar. Veja [PADRAO-PEDAGOGICO.md](PADRAO-PEDAGOGICO.md).
+
 ## Preparação no host
 **Alunos Windows:** abra Docker Desktop, execute `wsl --list --verbose` no PowerShell e entre no Ubuntu com `wsl -d Ubuntu` (ajuste o nome à listagem). Se Ubuntu não existir, o responsável pela máquina pode instalar com `wsl --install -d Ubuntu` em PowerShell administrador, reiniciar se necessário e habilitar a integração da distro no Docker Desktop (Settings → Resources → WSL Integration). Não use docker-desktop como terminal de trabalho. Se aparecer bash com CRLF, confirme que está no Ubuntu e execute `bash -n setup.sh` após normalizar o arquivo com `sed -i 's/\\r$//' setup.sh` no clone do curso. Veja [ENTREGA.md](ENTREGA.md) para criar e manter o projeto separado no WSL.
 
