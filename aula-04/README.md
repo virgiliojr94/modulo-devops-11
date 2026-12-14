@@ -11,6 +11,8 @@
 - **Evidência:** evidencias/M4.md — Build, HTTP 200, conteúdo e links dos runs vermelho/verde do mesmo PR.
 - **Como enviar:** siga os passos 3.3 a 3.6 do guia (evidência → commit → push → PR → revisão → merge → confirmação). Capture as saídas durante a prática, antes da verificação final do Girus.
 
+**Como praticar:** uma operação por vez, observe o resultado e explique o que mudou antes de continuar. Consulte o [padrão pedagógico](../PADRAO-PEDAGOGICO.md). Se a prática falhar inesperadamente, investigue antes do próximo comando.
+
 ## Você já deve saber
 Concluir ou registrar as pendências dos marcos anteriores.
 

@@ -7,6 +7,9 @@
 4. Inicie cada laboratório, execute todos os passos, valide comportamento negativo e positivo e registre evidências reais em [SMOKE-TEST.md](modelos/SMOKE-TEST.md). **Não altere o status de `BLOCKED` para aprovado sem execução real.**
 5. Crie um repositório descartável de teste e percorra a entrega: PR vermelho/verde, Pages acessível, Terraform local, Compose com Redis AOF, prática Kubernetes e diagnóstico. Verifique quotas e política institucional de visibilidade. Não faça demonstração em conta ou infraestrutura de produção.
 
+## Condução pedagógica dos comandos
+Siga o [padrão pedagógico](PADRAO-PEDAGOGICO.md). Demonstre uma operação de cada vez, peça previsões e faça o aluno explicar a saída. Não confunda o botão Validar com compreensão. Antes de avançar para CI/CD, verifique imagem/container, portas, ciclo de vida, volumes e redes. Antes de CD, verifique que o aluno entende instalação, teste, build e o feedback vermelho/verde. Falhas de compreensão são checkpoint formativo, não novos critérios de nota.
+
 ## Explicar entrega antes da prática
 Demonstre ao vivo o [guia único](ENTREGA.md): clone do curso ≠ projeto próprio, criação e primeiro push, captura de saída real, arquivo Markdown, branch/PR/revisão/merge e confirmação no GitHub. Defina em sala visibilidade, modalidade, revisor, canal e prazo; não acrescente critérios de nota. Nas aulas seguintes, retome esse fluxo em vez de repetir documentos. Para M1/M2 já praticados, permita recuperar evidências com execuções reais e registrar pendências; não exija prints retroativos inexistentes.
 

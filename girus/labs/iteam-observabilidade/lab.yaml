@@ -17,10 +17,22 @@ data:
     - name: Sinais
       description: Observe a resposta HTTP, os logs e as métricas no Nginx local.
       steps:
+        - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
       - '**Passo 1 — Verificar pré-requisitos nativos:** este laboratório usa diretamente o servidor Nginx e o cliente HTTP <code>curl</code> instalados na imagem <code>nginx:1.27.4</code>. O resultado esperado é a exibição das versões <code>nginx/1.27.4</code> e <code>curl</code>.'
-      - '`nginx -v && curl --version | head -n 1`'
+      - "`nginx -v`"
+      - "`curl --version | head -n 1`"
       - '**Passo 2 — Configurar e iniciar o Nginx local:** crie um diretório limpo em <code>/tmp/iteam-obs</code>, grave a configuração mínima em <code>/tmp/iteam-obs/nginx.conf</code> (porta <code>127.0.0.1:18080</code>, logs em arquivo e métricas em <code>/nginx_status</code>) e inicie o processo. O resultado esperado é a exibição do PID ativo do Nginx.'
-      - '`if [ -f /tmp/iteam-obs/nginx.pid ] && [ -f /tmp/iteam-obs/nginx.conf ]; then nginx -c /tmp/iteam-obs/nginx.conf -s stop 2>/dev/null || true; fi && rm -rf /tmp/iteam-obs && mkdir -p /tmp/iteam-obs && printf ''pid /tmp/iteam-obs/nginx.pid;\nevents {}\nhttp {\n  access_log /tmp/iteam-obs/access.log;\n  error_log /tmp/iteam-obs/error.log;\n  server {\n    listen 127.0.0.1:18080;\n    location / {\n      root /usr/share/nginx/html;\n      index index.html;\n    }\n    location /nginx_status {\n      stub_status;\n    }\n  }\n}\n'' > /tmp/iteam-obs/nginx.conf && nginx -c /tmp/iteam-obs/nginx.conf && sleep 1 && echo "Nginx ativo com PID $(cat /tmp/iteam-obs/nginx.pid)"`'
+      - "**Preparação do arquivo:** o comando escreve várias linhas de configuração. Observe o conteúdo gerado antes de prosseguir; não é necessário decorar a sintaxe de printf."
+      - "**Preparação técnica:** o primeiro comando encerra somente a instância didática se já existir. Em seguida criamos a configuração do Nginx; ela contém porta, caminho dos logs e endpoint de métricas. Leia o arquivo com cat."
+      - "`if [ -f /tmp/iteam-obs/nginx.pid ] && [ -f /tmp/iteam-obs/nginx.conf ]; then nginx -c /tmp/iteam-obs/nginx.conf -s stop 2>/dev/null || true; fi`"
+      - "`rm -rf /tmp/iteam-obs`"
+      - "`mkdir -p /tmp/iteam-obs`"
+      - "`printf 'pid /tmp/iteam-obs/nginx.pid;\\nevents {}\\nhttp {\\n  access_log /tmp/iteam-obs/access.log;\\n  error_log /tmp/iteam-obs/error.log;\\n  server {\\n    listen 127.0.0.1:18080;\\n    location / {\\n      root /usr/share/nginx/html;\\n      index index.html;\\n    }\\n    location /nginx_status {\\n      stub_status;\\n    }\\n  }\\n}\\n' > /tmp/iteam-obs/nginx.conf`"
+      - "`cat /tmp/iteam-obs/nginx.conf`"
+      - "**Inicie o serviço:** este comando usa a configuração recém-criada."
+      - "`nginx -c /tmp/iteam-obs/nginx.conf`"
+      - "`sleep 1`"
+      - "`cat /tmp/iteam-obs/nginx.pid`"
       - '**Passo 3 — Gerar requisição HTTP 200:** faça uma requisição HTTP na rota raiz para confirmar que o servidor responde normalmente com <code>HTTP 200</code>.'
       - '`curl -fsS -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18080/`'
       - '**Passo 4 — Gerar requisição HTTP 404:** faça uma requisição para a rota inexistente <code>/inexistente-iteam</code> para registrar um erro <code>HTTP 404</code> real no log de acesso.'
@@ -28,7 +40,8 @@ data:
       - '**Passo 5 — Inspecionar logs (eventos discretos):** leia o arquivo <code>/tmp/iteam-obs/access.log</code>. Os **logs** registram eventos pontuais no tempo (neste caso, cada requisição <code>200</code> e <code>404</code> atendida).'
       - '`cat /tmp/iteam-obs/access.log`'
       - '**Passo 6 — Inspecionar métricas (medições numéricas):** consulte o endpoint <code>/nginx_status</code> e os dados do processo em <code>/proc</code>. Diferente dos logs, as **métricas** apresentam medições numéricas ao longo do tempo (conexões ativas, total de requisições e memória residente <code>VmRSS</code>).'
-      - '`curl -fsS http://127.0.0.1:18080/nginx_status && grep -E ''^(Name|Pid|VmRSS):'' "/proc/$(cat /tmp/iteam-obs/nginx.pid)/status"`'
+      - "`curl -fsS http://127.0.0.1:18080/nginx_status`"
+      - "`grep -E '^(Name|Pid|VmRSS):' \"/proc/$(cat /tmp/iteam-obs/nginx.pid)/status\"`"
       validation:
       - command: >-
           test -f /tmp/iteam-obs/nginx.pid
@@ -47,21 +60,30 @@ data:
     - name: Incidente e recuperação
       description: Simule indisponibilidade real, diagnostique, recupere o serviço e registre o relatório do incidente.
       steps:
+        - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
       - '**Pré-requisito:** esta tarefa depende do arquivo <code>/tmp/iteam-obs/nginx.conf</code> e do Nginx em execução na porta <code>18080</code> configurados na tarefa anterior (**Sinais**). Se o arquivo não existir, conclua primeiro a tarefa **Sinais**.'
       - '**Passo 1 — Registrar o PID atual antes do incidente:** salve o PID do processo Nginx ativo em <code>/tmp/iteam-obs/pid-antes.txt</code> para comprovar posteriormente a parada e o reinício real do serviço.'
-      - '`cp /tmp/iteam-obs/nginx.pid /tmp/iteam-obs/pid-antes.txt && echo "PID antes do incidente: $(cat /tmp/iteam-obs/pid-antes.txt)"`'
+      - "`cp /tmp/iteam-obs/nginx.pid /tmp/iteam-obs/pid-antes.txt`"
+      - "`cat /tmp/iteam-obs/pid-antes.txt`"
       - '**Passo 2 — Simular indisponibilidade real:** envie o sinal de parada para o processo Nginx configurado em <code>/tmp/iteam-obs/nginx.conf</code>.'
-      - '`nginx -c /tmp/iteam-obs/nginx.conf -s stop && sleep 1`'
+      - "`nginx -c /tmp/iteam-obs/nginx.conf -s stop`"
+      - "`sleep 1`"
       - '**Passo 3 — Observar o sintoma:** tente acessar a porta <code>18080</code> para confirmar a falha de conexão (<code>Connection refused</code>). O sufixo <code>|| true</code> evita erro fatal ao copiar.'
-      - '`curl -sv http://127.0.0.1:18080/ || true`'
+      - "**Falha intencional:** a conexão deve ser recusada; não esconda a mensagem de erro."
+      - "`curl -sv http://127.0.0.1:18080/`"
       - '**Passo 4 — Diagnosticar ausência do processo:** verifique se o arquivo PID ainda existe ou se o processo correspondente continua ativo no sistema.'
-      - '`test -f /tmp/iteam-obs/nginx.pid && kill -0 "$(cat /tmp/iteam-obs/nginx.pid)" 2>/dev/null && echo "ativo" || echo "Servico parado (PID ausente)"`'
+      - "**Diagnóstico:** o PID do Nginx de treino deve estar ausente após a parada. Se houver outros processos Nginx, não os encerre; o laboratório usa configuração e PID próprios."
+      - "`ls -l /tmp/iteam-obs`"
+      - "`ps aux`"
       - '**Passo 5 — Recuperar o serviço:** inicie o Nginx novamente com <code>/tmp/iteam-obs/nginx.conf</code> e confira o novo PID gerado.'
-      - '`nginx -c /tmp/iteam-obs/nginx.conf && sleep 1 && echo "Novo PID ativo: $(cat /tmp/iteam-obs/nginx.pid)"`'
+      - "`nginx -c /tmp/iteam-obs/nginx.conf`"
+      - "`sleep 1`"
+      - "`cat /tmp/iteam-obs/nginx.pid`"
       - '**Passo 6 — Confirmar recuperação HTTP:** faça uma requisição na rota raiz e confirme o retorno <code>HTTP 200</code>.'
       - '`curl -fsS -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18080/`'
       - '**Passo 7 — Registrar o relatório do incidente:** grave em <code>/tmp/iteam-obs/relatorio-incidente.txt</code> os campos **Sintoma**, **Hipótese**, **Correção** e **Resultado**. Nota conceitual: **traces** acompanham o trajeto de uma requisição entre múltiplos serviços; neste laboratório local não há rastreamento distribuído.'
-      - '`printf ''Sintoma: conexao recusada na porta 18080\nHipotese: processo nginx parado\nCorrecao: nginx -c /tmp/iteam-obs/nginx.conf\nResultado: HTTP 200 restaurado\n'' > /tmp/iteam-obs/relatorio-incidente.txt && cat /tmp/iteam-obs/relatorio-incidente.txt`'
+      - "`printf 'Sintoma: conexao recusada na porta 18080\\nHipotese: processo nginx parado\\nCorrecao: nginx -c /tmp/iteam-obs/nginx.conf\\nResultado: HTTP 200 restaurado\\n' > /tmp/iteam-obs/relatorio-incidente.txt`"
+      - "`cat /tmp/iteam-obs/relatorio-incidente.txt`"
       - 'Clique em **Validar Tarefa** agora. **Não** pare o Nginx nem remova <code>/tmp/iteam-obs</code> antes da aprovação, pois o validador verifica o novo PID em execução e o relatório gravado. Somente após validar, utilize o comando da dica **Limpeza final após aprovação** abaixo.'
       tips:
       - type: warning

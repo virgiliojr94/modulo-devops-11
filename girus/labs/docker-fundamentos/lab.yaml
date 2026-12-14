@@ -3,6 +3,7 @@
 # Licença deste arquivo redistribuído: GNU General Public License v3.0 (GPL-3.0) — ver ./LICENSE
 # Este arquivo é distribuído sem nenhuma garantia, nos termos da GPL-3.0.
 # Modificação local (2026-12-08): adequação dos roteiros (steps/description/tips) ao parser real do frontend Girus (LabWorkspace.tsx:renderStep), fixação de tags de imagem, eliminação de falso positivo inicial na Tarefa 1, ajuste de ordem de limpeza na Tarefa 2 e substituição de expectedExpression e remoção prematura de imagem na Tarefa 3 (v1.2.2).
+# Modificação local (2026-12-14): decomposição pedagógica das instruções de prática, mantendo os validadores.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,6 +24,7 @@ data:
       - name: "Explorando o Ambiente Docker"
         description: "Entenda a arquitetura cliente-servidor do Docker e inspecione a versão instalada, o daemon, imagens, containers e redes padrão."
         steps:
+          - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
           - "**Arquitetura Docker:** o Docker utiliza o modelo **cliente-servidor**, no qual a CLI (<code>docker</code>) envia comandos ao daemon (<code>dockerd</code>), responsável por construir, executar e isolar containers compartilhando o kernel do host."
           - "**Verificando a versão instalada:** confirme a versão do Docker Client e do Docker Engine no terminal (saída esperada: <code>Docker version 28.x.x</code>)."
           - '`docker --version`'
@@ -35,7 +37,10 @@ data:
           - "**Verificando redes padrão:** liste as redes virtuais criadas por padrão pelo Docker (<code>bridge</code>, <code>host</code> e <code>none</code>)."
           - '`docker network ls`'
           - "**Registrando evidência do ambiente:** salve a versão do Docker e a lista de redes padrão em <code>/tmp/docker-fundamentos/</code> para comprovar a inspeção antes de clicar em **Validar Tarefa**."
-          - '`mkdir -p /tmp/docker-fundamentos && docker --version > /tmp/docker-fundamentos/versao.txt && docker network ls --format "{{.Name}}" > /tmp/docker-fundamentos/redes.txt && cat /tmp/docker-fundamentos/versao.txt /tmp/docker-fundamentos/redes.txt`'
+          - "`mkdir -p /tmp/docker-fundamentos`"
+          - "`docker --version > /tmp/docker-fundamentos/versao.txt`"
+          - "`docker network ls --format \"{{.Name}}\" > /tmp/docker-fundamentos/redes.txt`"
+          - "`cat /tmp/docker-fundamentos/versao.txt /tmp/docker-fundamentos/redes.txt`"
         tips:
           - type: "info"
             title: "Docker CLI e ajuda integrada"
@@ -60,19 +65,30 @@ data:
       - name: "Executando Containers"
         description: "Execute containers efêmeros e em segundo plano, acesse uma aplicação web via porta mapeada, consulte logs e pratique o ciclo de vida completo."
         steps:
+          - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
           - "**Teste inicial com Hello World:** execute a imagem <code>hello-world</code> para confirmar que o Docker baixa a imagem (se ausente), cria o container, imprime a mensagem de boas-vindas e encerra o processo."
           - '`docker run hello-world`'
           - "**Executando um servidor Nginx em background:** limpe qualquer container residual chamado <code>meu-nginx</code> e inicie um novo com <code>-d</code> (detached), nome fixo e mapeamento da porta <code>8080</code> do host para a porta <code>80</code> do container usando a tag fixada <code>nginx:1.27.4-alpine</code>."
-          - '`docker rm -f meu-nginx 2>/dev/null || true; docker run -d --name meu-nginx -p 8080:80 nginx:1.27.4-alpine`'
+          - "**Preparação:** remova apenas o container de treino, se existir. A mensagem No such container é esperada na primeira execução."
+          - "`docker rm -f meu-nginx`"
+          - "`docker run -d --name meu-nginx -p 8080:80 nginx:1.27.4-alpine`"
           - "**Confirmando o status em execução:** liste os containers ativos e confira <code>meu-nginx</code> com status <code>Up</code> e porta <code>0.0.0.0:8080-&gt;80/tcp</code>."
           - '`docker ps`'
           - "**Acessando a página web via HTTP:** aguarde 1 segundo para o Nginx finalizar a inicialização e faça uma requisição HTTP com <code>curl</code> (saída esperada: primeiras linhas do HTML padrão do Nginx)."
-          - '`sleep 1 && curl -fsS http://localhost:8080 | head -n 5`'
+          - "`sleep 1`"
+          - "`curl -fsS http://localhost:8080 | head -n 5`"
           - "**Consultando logs do container:** visualize as últimas 20 linhas de log de <code>meu-nginx</code>, onde aparecerá a requisição HTTP recém-enviada."
           - '`docker logs --tail 20 meu-nginx`'
           - "**Gerenciando o ciclo de vida:** pare o container (<code>stop</code>), inicie-o novamente (<code>start</code>), reinicie-o (<code>restart</code>) e confirme que continua ativo."
-          - '`docker stop meu-nginx && docker start meu-nginx && docker restart meu-nginx && docker ps --filter name=meu-nginx`'
+          - "**Preveja:** após parar, o container continua existindo?"
+          - "`docker stop meu-nginx`"
+          - "`docker ps -a`"
+          - "`docker start meu-nginx`"
+          - "`docker ps`"
+          - "`docker restart meu-nginx`"
+          - "`docker ps --filter name=meu-nginx`"
           - "**Container efêmero sem travar o terminal:** execute um comando rápido dentro do <code>ubuntu:24.04</code> usando <code>--rm</code> para remover o container automaticamente ao terminar."
+          - "**Apoio técnico:** esta instrução preserva uma condição ou captura um valor dinâmico necessário à execução/validação. Leia o resultado; concentre-se no conceito da tarefa."
           - '`docker run --rm ubuntu:24.04 sh -c "ls -la / && cat /etc/os-release"`'
           - "**Inspecionando metadados do container:** exiba o início do JSON de configuração e rede do container <code>meu-nginx</code>."
           - '`docker inspect meu-nginx | head -n 30`'
@@ -98,12 +114,20 @@ data:
       - name: "Trabalhando com Imagens Docker"
         description: "Baixe imagens com tags específicas e reproduzíveis, liste digests, remova uma imagem de teste registrando evidência e inspecione camadas."
         steps:
+          - "**Como praticar:** execute uma instrução por vez no mesmo terminal, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
           - "**Baixando imagens com tags fixadas:** evite depender de <code>latest</code> em produção. Faça o pull das imagens <code>alpine:3.21</code>, <code>busybox:1.37</code> e <code>node:22.14.0-alpine</code>."
-          - '`docker pull alpine:3.21 && docker pull busybox:1.37 && docker pull node:22.14.0-alpine`'
+          - "`docker pull alpine:3.21`"
+          - "`docker pull busybox:1.37`"
+          - "`docker pull node:22.14.0-alpine`"
           - "**Listando imagens e digests:** confira o repositório, a tag, o tamanho e o hash SHA256 (<code>DIGEST</code>) das imagens baixadas localmente."
-          - '`docker images && docker images --digests`'
+          - "`docker images`"
+          - "`docker images --digests`"
           - "**Demonstrando remoção de imagem (docker rmi):** antes de remover <code>busybox:1.37</code>, salve o ID da imagem em <code>/tmp/docker-fundamentos/imagem-removida.txt</code>, remova-a com <code>docker rmi</code> e confirme na listagem que ela não está mais presente."
-          - '`mkdir -p /tmp/docker-fundamentos && docker image inspect -f "{{.Id}}" busybox:1.37 > /tmp/docker-fundamentos/imagem-removida.txt && cat /tmp/docker-fundamentos/imagem-removida.txt && docker rmi busybox:1.37 && docker images`'
+          - "`mkdir -p /tmp/docker-fundamentos`"
+          - "`docker image inspect -f \"{{.Id}}\" busybox:1.37 > /tmp/docker-fundamentos/imagem-removida.txt`"
+          - "`cat /tmp/docker-fundamentos/imagem-removida.txt`"
+          - "`docker rmi busybox:1.37`"
+          - "`docker images`"
           - "**Inspecionando metadados da imagem Node:** exiba os primeiros campos JSON (arquitetura, sistema operacional, variáveis e entrypoint) da imagem <code>node:22.14.0-alpine</code>."
           - '`docker inspect node:22.14.0-alpine | head -n 30`'
           - "**Analisando histórico de camadas:** visualize as camadas que compõem a imagem <code>node:22.14.0-alpine</code> e o tamanho de cada instrução."

@@ -1264,6 +1264,39 @@ def extract_girus_copyable_commands(task: dict) -> list[str]:
     return commands
 
 
+def run_student_steps(commands, *, cwd: Path, env=None, replacements=None, expected_failures=None):
+    """Execute the copied steps in one Bash session, as in the Girus terminal.
+
+    Only an explicitly enumerated step can fail, and only with its expected
+    exit code. Any unexpected status aborts the walkthrough immediately.
+    Validator executions stay independent from the student shell.
+    """
+    expected_failures = expected_failures or {}
+    script = []
+    for i, cmd in enumerate(commands):
+        if replacements:
+            for old, new in replacements.items():
+                cmd = cmd.replace(old, new)
+        expected = expected_failures.get(i, 0)
+        script.extend([
+            "printf '%s\\n' " + __import__("shlex").quote(f"ITEAM step {i + 1}: {cmd}"),
+            cmd,
+            "__iteam_step_rc=$?",
+            f'if [ "$__iteam_step_rc" -ne {expected} ]; then',
+            f'  echo "Unexpected exit code at step {i + 1}: $__iteam_step_rc (expected {expected})" >&2',
+            '  exit 97',
+            'fi',
+        ])
+    run_env = os.environ.copy()
+    if env:
+        run_env.update(env)
+    proc = subprocess.run(
+        ['bash', '-c', '\n'.join(script)], cwd=str(cwd), env=run_env,
+        text=True, capture_output=True, timeout=180,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
 class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
     """Testa contrato real de renderização do frontend Girus e execução literal dos comandos apresentados."""
 
@@ -1308,9 +1341,8 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
             t1_val = lab['tasks'][0]['validation'][0]['command']
             rc, out, _ = run_validator(t1_val, cwd=Path(tmp), replacements=repl)
             self.assertNotEqual(out, 'ITEAM_OK')
-            for cmd in extract_girus_copyable_commands(lab['tasks'][0]):
-                rc_s, _, err_s = run_validator(cmd, cwd=Path(tmp), replacements=repl)
-                self.assertEqual(rc_s, 0, msg=f'Comando T1 falhou ({cmd}): {err_s}')
+            rc_s, stdout_s, err_s = run_student_steps(extract_girus_copyable_commands(lab['tasks'][0]), cwd=Path(tmp), replacements=repl)
+            self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
             rc, out, err = run_validator(t1_val, cwd=Path(tmp), replacements=repl)
             self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
@@ -1319,9 +1351,8 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
             t2_val = lab['tasks'][1]['validation'][0]['command']
             rc, out, _ = run_validator(t2_val, cwd=Path(tmp), replacements=repl)
             self.assertNotEqual(out, 'ITEAM_OK')
-            for cmd in extract_girus_copyable_commands(lab['tasks'][1]):
-                rc_s, _, err_s = run_validator(cmd, cwd=Path(tmp), replacements=repl)
-                self.assertEqual(rc_s, 0, msg=f'Comando T2 falhou ({cmd}): {err_s}')
+            rc_s, stdout_s, err_s = run_student_steps(extract_girus_copyable_commands(lab['tasks'][1]), cwd=Path(tmp), replacements=repl)
+            self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
             rc, out, err = run_validator(t2_val, cwd=Path(tmp), replacements=repl)
             self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
@@ -1348,9 +1379,8 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
             t1_val = lab['tasks'][0]['validation'][0]['command']
             rc, out, _ = run_validator(t1_val, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(out, 'ITEAM_OK')
-            for cmd in extract_girus_copyable_commands(lab['tasks'][0]):
-                rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
-                self.assertEqual(rc_s, 0, msg=f'Comando CI T1 falhou ({cmd}): {err_s}')
+            rc_s, stdout_s, err_s = run_student_steps(extract_girus_copyable_commands(lab['tasks'][0]), cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
             rc, out, err = run_validator(t1_val, cwd=tmp_path, env=env, replacements=repl)
             self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
@@ -1360,16 +1390,23 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
             rc, out, _ = run_validator(t2_val, cwd=tmp_path, env=env, replacements=repl)
             self.assertNotEqual(out, 'ITEAM_OK')
             t2_cmds = extract_girus_copyable_commands(lab['tasks'][1])
-            self.assertEqual(len(t2_cmds), 4)
-            for cmd in t2_cmds[:3]:
-                rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
-                self.assertEqual(rc_s, 0, msg=f'Comando CI T2 falhou ({cmd}): {err_s}')
-            # Antes de restaurar src/status.js, validador DEVE rejeitar
+            restore = next(i for i, cmd in enumerate(t2_cmds)
+                           if cmd.startswith('cp /tmp/iteam-ci-status.bak /tmp/iteam-ci/src/status.js'))
+            fail_steps = t2_cmds[:restore]
+            red = [i for i, cmd in enumerate(fail_steps) if cmd == 'npm test']
+            self.assertEqual(len(red), 1)
+            rc_s, stdout_s, err_s = run_student_steps(
+                fail_steps, cwd=tmp_path, env=env, replacements=repl,
+                expected_failures={red[0]: 1})
+            self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
+            self.assertIn('not ok', stdout_s)
+            # The original strict validator must reject the broken implementation.
             rc_mid, out_mid, _ = run_validator(t2_val, cwd=tmp_path, env=env, replacements=repl)
+            self.assertNotEqual(rc_mid, 0)
             self.assertNotEqual(out_mid, 'ITEAM_OK')
-            # Último comando restaura backup e confirma npm test verde
-            rc_s, _, err_s = run_validator(t2_cmds[3], cwd=tmp_path, env=env, replacements=repl)
-            self.assertEqual(rc_s, 0, msg=f'Restauração CI T2 falhou: {err_s}')
+            rc_s, stdout_s, err_s = run_student_steps(
+                t2_cmds[restore:], cwd=tmp_path, env=env, replacements=repl)
+            self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
             rc, out, err = run_validator(t2_val, cwd=tmp_path, env=env, replacements=repl)
             self.assertEqual(rc, 0, msg=err)
             self.assertEqual(out, 'ITEAM_OK')
@@ -1387,9 +1424,16 @@ class TestGirusStepRenderingAndWalkthrough(unittest.TestCase):
                 for v in task['validation']:
                     _, out_before, _ = run_validator(v['command'], cwd=fake_home, env=env)
                     self.assertNotEqual(out_before, v['expectedOutput'], msg=f'Linux T{t_idx + 1} deveria falhar antes')
-                for cmd in extract_girus_copyable_commands(task):
-                    rc_s, _, err_s = run_validator(cmd, cwd=fake_home, env=env)
-                    self.assertEqual(rc_s, 0, msg=f'Linux T{t_idx + 1} comando falhou ({cmd}): {err_s}')
+                commands = extract_girus_copyable_commands(task)
+                expected_failures = {}
+                if t_idx == 1:
+                    diffs = [i for i, cmd in enumerate(commands) if cmd == 'diff notes.txt notes-backup.txt']
+                    self.assertEqual(len(diffs), 2)
+                    expected_failures[diffs[1]] = 1
+                rc_s, stdout_s, err_s = run_student_steps(
+                    commands, cwd=fake_home, env=env,
+                    expected_failures=expected_failures)
+                self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
                 for v in task['validation']:
                     rc, out, err = run_validator(v['command'], cwd=fake_home, env=env)
                     self.assertEqual(rc, 0, msg=f'Linux T{t_idx + 1} validador falhou: {err}')
@@ -1462,9 +1506,8 @@ if os.path.exists({str(state_file)!r}):
             self.assertTrue(any(o != 'ok' for o in clean_outs), msg='T3 não pode passar antes da execução')
 
             # Executa até antes do pkill -> processo sleep ativo DEVE falhar no validador[2]
-            for cmd in t3_cmds[:-1]:
-                rc_s, _, err_s = run_validator(cmd, cwd=fake_home, env=t3_env)
-                self.assertEqual(rc_s, 0, msg=f'Linux T3 comando falhou ({cmd}): {err_s}')
+            rc_s, stdout_s, err_s = run_student_steps(t3_cmds[:-1], cwd=fake_home, env=t3_env)
+            self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
             rc_mid, out_mid, _ = run_validator(t3_vals[2]['command'], cwd=fake_home, env=t3_env)
             self.assertNotEqual(rc_mid, 0)
             self.assertNotEqual(out_mid, 'ok')
@@ -1538,9 +1581,8 @@ sys.exit(1)
                 val_cmd = task['validation'][0]['command']
                 _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                 self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'TF T{idx} passou antes da hora')
-                for cmd in extract_girus_copyable_commands(task):
-                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
-                    self.assertEqual(rc_s, 0, msg=f'TF T{idx} comando falhou ({cmd}): {err_s}')
+                rc_s, stdout_s, err_s = run_student_steps(extract_girus_copyable_commands(task), cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
                 rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                 self.assertEqual(rc, 0, msg=err)
                 self.assertEqual(out, 'ITEAM_OK')
@@ -1696,9 +1738,8 @@ sys.exit(0)
                 val_cmd = task['validation'][0]['command']
                 _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                 self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'K8s T{idx} passou antes da hora')
-                for cmd in extract_girus_copyable_commands(task):
-                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
-                    self.assertEqual(rc_s, 0, msg=f'K8s T{idx} comando falhou ({cmd}): {err_s}')
+                rc_s, stdout_s, err_s = run_student_steps(extract_girus_copyable_commands(task), cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
                 rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                 self.assertEqual(rc, 0, msg=err)
                 self.assertEqual(out, 'ITEAM_OK')
@@ -1831,9 +1872,8 @@ sys.exit(1)
                 val_cmd = task['validation'][0]['command']
                 _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                 self.assertNotEqual(out_before, 'ok', msg=f'K8s Fundamentos T{idx} passou antes da hora')
-                for cmd in extract_girus_copyable_commands(task):
-                    rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
-                    self.assertEqual(rc_s, 0, msg=f'K8s Fundamentos T{idx} comando falhou ({cmd}): {err_s}')
+                rc_s, stdout_s, err_s = run_student_steps(extract_girus_copyable_commands(task), cwd=tmp_path, env=env, replacements=repl)
+                self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
                 rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                 self.assertEqual(rc, 0, msg=err)
                 self.assertEqual(out, 'ok')
@@ -1930,9 +1970,17 @@ sys.exit(0)
                     val_cmd = task['validation'][0]['command']
                     _, out_before, _ = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                     self.assertNotEqual(out_before, 'ITEAM_OK', msg=f'Obs T{idx} passou antes da hora')
-                    for cmd in extract_girus_copyable_commands(task):
-                        rc_s, _, err_s = run_validator(cmd, cwd=tmp_path, env=env, replacements=repl)
-                        self.assertEqual(rc_s, 0, msg=f'Obs T{idx} comando falhou ({cmd}): {err_s}')
+                    commands = extract_girus_copyable_commands(task)
+                    expected_failures = {}
+                    if idx == 2:
+                        red = [i for i, cmd in enumerate(commands)
+                               if cmd == 'curl -sv http://127.0.0.1:18080/']
+                        self.assertEqual(len(red), 1)
+                        expected_failures[red[0]] = 7
+                    rc_s, stdout_s, err_s = run_student_steps(
+                        commands, cwd=tmp_path, env=env, replacements=repl,
+                        expected_failures=expected_failures)
+                    self.assertEqual(rc_s, 0, msg=stdout_s + err_s)
                     rc, out, err = run_validator(val_cmd, cwd=tmp_path, env=env, replacements=repl)
                     self.assertEqual(rc, 0, msg=err)
                     self.assertEqual(out, 'ITEAM_OK')
