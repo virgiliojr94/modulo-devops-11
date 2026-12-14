@@ -17,14 +17,27 @@ data:
     - name: Build e testes
       description: Verifique o runtime Node.js nativo, clone o starter, execute os testes e valide o artefato de build.
       steps:
+        - "**Como praticar:** execute uma instrução por vez no mesmo terminal. Antes de cada comando, diga o que ele fará. Leia a saída; se uma etapa falhar inesperadamente, pare e investigue. Não cole a sequência inteira."
       - '**Passo 1 — Verificar pré-requisitos nativos:** este laboratório executa diretamente na imagem <code>node:22.14.0-bookworm</code> com Node.js, npm e Git pré-instalados. O resultado esperado é a exibição das versões <code>v22.14.0</code>, <code>10.x</code> e <code>git version 2.x</code>.'
-      - '`node --version && npm --version && git --version`'
+      - "`node --version`"
+      - "`npm --version`"
+      - "`git --version`"
       - '**Passo 2 — Clonar o projeto inicial em estado limpo:** remova diretórios residuais de execuções anteriores, clone o repositório público do curso (sem necessidade de credenciais), copie a pasta <code>starter</code> para <code>/tmp/iteam-ci</code> e liste os arquivos.'
-      - '`rm -rf /tmp/modulo-devops-11 /tmp/iteam-ci && git clone --depth 1 https://github.com/virgiliojr94/modulo-devops-11.git /tmp/modulo-devops-11 && cp -r /tmp/modulo-devops-11/starter /tmp/iteam-ci && ls -la /tmp/iteam-ci`'
+      - "`rm -rf /tmp/modulo-devops-11 /tmp/iteam-ci`"
+      - "`git clone --depth 1 https://github.com/virgiliojr94/modulo-devops-11.git /tmp/modulo-devops-11`"
+      - "`cp -r /tmp/modulo-devops-11/starter /tmp/iteam-ci`"
+      - "`ls -la /tmp/iteam-ci`"
       - '**Passo 3 — Instalar dependências, testar e gerar o build:** execute em sequência <code>npm ci</code>, <code>npm test</code> e <code>npm run build</code> dentro de <code>/tmp/iteam-ci</code>. O resultado esperado é a aprovação de todos os 4 testes e a geração da pasta <code>dist/</code>.'
-      - '`cd /tmp/iteam-ci && npm ci && npm test && npm run build`'
+      - "`cd /tmp/iteam-ci`"
+      - "**Instalar:** npm ci instala as dependências a partir do lockfile; ainda não executa os testes."
+      - "`npm ci`"
+      - "**Testar:** npm test verifica se o comportamento esperado continua correto. Observe pass e fail."
+      - "`npm test`"
+      - "**Construir:** npm run build produz os arquivos estáticos em dist/. Este é um artefato, não um deploy."
+      - "`npm run build`"
       - '**Passo 4 — Conferir o artefato de build:** verifique se o arquivo <code>/tmp/iteam-ci/dist/index.html</code> foi criado e contém o título esperado <code>Painel de Status</code>.'
-      - '`test -f /tmp/iteam-ci/dist/index.html && grep -n "Painel de Status" /tmp/iteam-ci/dist/index.html`'
+      - "`ls -l /tmp/iteam-ci/dist/index.html`"
+      - "`grep -n \"Painel de Status\" /tmp/iteam-ci/dist/index.html`"
       tips:
       - title: Diferença entre npm install e npm ci
         content: Em pipelines de CI, usa-se `npm ci` em vez de `npm install` porque ele instala exatamente as versões travadas no `package-lock.json`, removendo `node_modules` pré-existentes e garantindo builds reproduzíveis.
@@ -40,15 +53,30 @@ data:
     - name: Falha controlada
       description: Comprove que os testes atuam como gate de qualidade e depois restaure a implementação.
       steps:
+        - "**Como praticar:** execute uma instrução por vez, leia a saída e identifique o que mudou antes de continuar. Se uma preparação falhar, pare e corrija; não execute o próximo comando às cegas. Mensagens de falha intencional são identificadas no roteiro."
       - '**Pré-requisito:** esta tarefa depende do diretório <code>/tmp/iteam-ci</code> criado na tarefa anterior (**Build e testes**). Se o backup abaixo falhar por arquivo inexistente, conclua primeiro todos os passos da tarefa **Build e testes** antes de prosseguir.'
       - '**Passo 1 — Fazer backup do arquivo original:** salve uma cópia de segurança de <code>/tmp/iteam-ci/src/status.js</code> em <code>/tmp/iteam-ci-status.bak</code> antes de introduzir a falha proposital.'
       - '`cp /tmp/iteam-ci/src/status.js /tmp/iteam-ci-status.bak`'
       - '**Passo 2 — Injetar falha controlada:** substitua o cálculo da função <code>availability</code> em <code>/tmp/iteam-ci/src/status.js</code> para retornar sempre <code>0</code> e exiba o conteúdo do arquivo para confirmar a alteração.'
-      - '`sed -i ''s/return Math\.round.*/return 0;/'' /tmp/iteam-ci/src/status.js && cat /tmp/iteam-ci/src/status.js`'
+      - "**Leia primeiro:** encontre a função availability. O teste espera o percentual correto; retornar 0 sempre viola essa regra."
+      - "`cat /tmp/iteam-ci/src/status.js`"
+      - "**Alteração controlada:** se houver editor disponível, altere somente o retorno de availability para return 0; e salve. Caso contrário, o comando de apoio abaixo faz essa substituição. Não é necessário decorar sed."
+      - "`sed -i 's/return Math\\.round.*/return 0;/' /tmp/iteam-ci/src/status.js`"
+      - "`cat /tmp/iteam-ci/src/status.js`"
       - '**Passo 3 — Executar os testes e registrar a falha:** rode <code>npm test</code> em <code>/tmp/iteam-ci</code> salvando a saída em <code>/tmp/iteam-ci/ci-falha.log</code> e o código de saída em <code>/tmp/iteam-ci/ci-falha.rc</code>. O resultado esperado é exit code diferente de <code>0</code> (ex.: <code>1</code>) e falhas visíveis no log.'
-      - '`(cd /tmp/iteam-ci && npm test) > /tmp/iteam-ci/ci-falha.log 2>&1; echo $? > /tmp/iteam-ci/ci-falha.rc; echo "Exit code registrado: $(cat /tmp/iteam-ci/ci-falha.rc)"; tail -n 15 /tmp/iteam-ci/ci-falha.log`'
+      - "`cd /tmp/iteam-ci`"
+      - "**Preveja:** os testes devem falhar porque alteramos a implementação, não os testes. Execute e leia a falha real."
+      - "`npm test`"
+      - "**Apoio à validação:** execute esta linha inteira. Ela repete o teste, guarda stdout e stderr no log e registra imediatamente o código de saída ($?). Essa captura precisa ser atômica para não registrar o status de outro comando. Um código diferente de zero é esperado."
+      - "`npm test > ci-falha.log 2>&1; echo $? > ci-falha.rc`"
+      - "`cat ci-falha.rc`"
+      - "`cat ci-falha.log`"
+      - "**Pergunta:** o que falhou e qual comportamento o teste esperava? Por que não devemos remover o teste?"
       - '**Passo 4 — Restaurar a implementação e validar o sucesso:** recupere o arquivo original a partir de <code>/tmp/iteam-ci-status.bak</code> e execute <code>npm test</code> novamente para confirmar que todos os testes voltam a passar com retorno <code>0</code>.'
-      - '`cp /tmp/iteam-ci-status.bak /tmp/iteam-ci/src/status.js && (cd /tmp/iteam-ci && npm test)`'
+      - "**Corrigir:** restaure a implementação original, mantendo os mesmos testes. Preveja o resultado antes de executar."
+      - "`cp /tmp/iteam-ci-status.bak /tmp/iteam-ci/src/status.js`"
+      - "`cd /tmp/iteam-ci`"
+      - "`npm test`"
       - '**Validação e entrega real:** clique em **Validar Tarefa** antes de remover os arquivos temporários. Este laboratório comprova localmente como os testes bloqueiam regressões; no seu repositório GitHub, a falha controlada e a correção subsequente devem ser comprovadas por execuções reais na aba **Actions** após o <code>git push</code>.'
       tips:
       - title: Por que registrar o código de saída em arquivo
